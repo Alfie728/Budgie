@@ -14,3 +14,11 @@ class InvalidFile(Exception):
     def __init__(self, line: int) -> None:
         super().__init__(f"Line {line} of the file cannot be read, so nothing was imported.")
         self.line = line
+
+
+class StatementRejected(Exception):
+    """The statement is refused. The reason shows nothing from a row."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"This statement was rejected, so nothing changed. {reason}")
+        self.reason = reason

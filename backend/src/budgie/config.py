@@ -2,16 +2,16 @@
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Literal
+
+from budgie.model import Model
 
 Profile = Literal["synthetic", "real"]
 
 _COMPOSE_SERVER = "postgresql://budgie:budgie@localhost:5433"
 
 
-@dataclass(frozen=True)
-class Settings:
+class Settings(Model):
     profile: Profile
     database_url: str
     test_database_url: str
@@ -30,7 +30,9 @@ def load(environ: Mapping[str, str] = os.environ) -> Settings:
         database_url = (
             environ.get("BUDGIE_DATABASE_URL_SYNTHETIC") or f"{_COMPOSE_SERVER}/budgie_synthetic"
         )
-        return Settings("synthetic", database_url, test_database_url)
+        return Settings(
+            profile="synthetic", database_url=database_url, test_database_url=test_database_url
+        )
 
     if profile == "real":
         real_url = environ.get("BUDGIE_DATABASE_URL_REAL")
@@ -39,6 +41,6 @@ def load(environ: Mapping[str, str] = os.environ) -> Settings:
                 "The real profile needs BUDGIE_DATABASE_URL_REAL. It has no default, "
                 "so that reaching real data takes two deliberate steps."
             )
-        return Settings("real", real_url, test_database_url)
+        return Settings(profile="real", database_url=real_url, test_database_url=test_database_url)
 
     raise ConfigError(f"BUDGIE_PROFILE must be 'synthetic' or 'real', not {profile!r}.")

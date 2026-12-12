@@ -7,13 +7,13 @@ lined up from the day before's closing balance, using every step once.
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
+from budgie.model import Model
 
-@dataclass(frozen=True)
-class Gap:
+
+class Gap(Model):
     """A break in the balance chain: rows are missing after one date and before the other."""
 
     after: date
@@ -31,8 +31,7 @@ class Row(Protocol):
     def balance_cents(self) -> int: ...
 
 
-@dataclass(frozen=True)
-class _Line:
+class _Line(Model):
     """A day's steps in one line.
 
     A day that ends where it began can be entered at any of its balances, and

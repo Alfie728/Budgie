@@ -36,6 +36,14 @@ make import FILE=backend/tests/fixtures/netbank_12_rows.csv
 
 This imports one NetBank export and prints counts only: rows in the file, new, already stored, and any gap in the balance chain. It never prints a transaction, and it leaves your file where it is. Importing the same file twice, or next week's overlapping export, adds only what is new.
 
+The same command takes a statement PDF:
+
+```sh
+make import FILE=<path to a statement PDF>
+```
+
+A statement adds the purchase date and the raw description to transactions already stored, so import the export that covers it first. It never creates a transaction. It is refused, and nothing changes, unless at least 95% of its rows inside the stored dates match stored transactions: that is how Budgie knows the statement belongs to this account without keeping an account number. Rows older or newer than the stored dates are counted as ignored. If a later export stores those dates, import the same statement again and it enriches them. The PDF is read in memory and never written to disk.
+
 ## Settings
 
 Budgie runs on one of two profiles. `synthetic` is the default and holds made-up data. `real` holds your own bank data, and reaching it takes two deliberate steps: an address for the real database in `.env`, and `PROFILE=real` on the command, as in `make import FILE=<path> PROFILE=real`.

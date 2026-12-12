@@ -457,7 +457,7 @@ Rules for every tool:
 - **State holds ids, not data:** the account, the import ids, the as-of date, and the ids of the review and plan it produced.
 - **One run is one trace.** Its id is stored on the reminder plan, which is where next week's feedback attaches.
 - **A failed model step does not block the upload.** If the suggestion check fails twice, the review is posted without a suggestion.
-- **Attaching the same file twice changes nothing**, because of the file hash. If a run failed part-way, `imports` records the last step that finished, and attaching the file again resumes from there.
+- **Attaching the same export twice changes nothing**, because of the file hash. The same statement again enriches only rows stored since it was first imported (decision 78). If a run failed part-way, `imports` records the last step that finished, and attaching the file again resumes from there.
 
 #### Setup graph and the habit interview
 
@@ -572,6 +572,8 @@ Every streamed response is server-sent events of six types. The shapes are defin
 ### Evals
 
 **Principle:** an eval is only for a step where the model decides something. Pure code gets plain tests.
+
+**One run function:** an eval runs a graph through the same function the app calls, with its differences passed in as arguments (decision 77). The function is designed in the later milestones that add the agent.
 
 **Plain tests, no model**
 
@@ -770,14 +772,14 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 
 **Rules**
 
-1. **Transaction identity:** same account, same amount, same balance, dated within 3 days. One rule for both sources. A CSV row that finds a match is skipped. A statement row that finds a match enriches it. A file hash makes re-uploading the same file a no-op.
+1. **Transaction identity:** same account, same amount, same balance, dated within 3 days. One rule for both sources. A CSV row that finds a match is skipped. A statement row that finds a match enriches it. A file hash makes re-uploading the same export a no-op. The same statement again enriches the rows stored since (decision 78).
 2. **Every import verifies the balance chain** and reports any missing date range.
 3. **A statement is accepted only if at least 95% of its rows inside the CSV's date range match existing rows.** The account number is never stored.
 4. **Two dates.** `posted_date` always, `purchase_date` when known. Budget periods and reviews use `posted_date` only. Day-of-week evidence uses `purchase_date`, falling back to `posted_date`.
 5. **A merchant is the brand.** The location is a field on the transaction. Transfer payees are merchants of kind `person` or `own_account`, with the memo kept on the transaction.
 6. **The resolved category is stored on the transaction with its source** (`user`, `rule`, `merchant`, `model`). Changing a merchant's category rewrites its transactions, except ones corrected individually.
 7. **Money is integer cents.**
-8. **Postgres, with plain SQL through `psycopg` 3 and numbered migration files.** No ORM.
+8. **Postgres, through SQLAlchemy 2, with Alembic migrations (decision 76).** Until that ticket is built, the code uses plain SQL through `psycopg` 3 and numbered migration files, as "Milestone 1 in detail" describes.
 9. **A single profile switch, `synthetic` or `real`,** selects the database, the trace project, the sender and the timer. Chat checkpoints live in their own `chat` schema, reached through the connection's search path.
 10. **Tests run against real Postgres.**
 11. **Versioned things are never updated in place.** Habit cards, goals, budget amounts and routine facts get a new row, and the old one is ended.
@@ -865,7 +867,7 @@ Designed on 2026-12-12, after the rest of the architecture. Every rule below was
 | Piece | Contents |
 |---|---|
 | Repo files | `.gitignore`, `.env.example`, `README.md` stub, `Makefile`, `compose.yaml`, a GitHub Actions workflow |
-| `backend/` | A `uv` project on Python 3.13. Runtime dependency: `psycopg` 3. Development: `pytest`, `ruff`, `mypy`. |
+| `backend/` | A `uv` project on Python 3.13. Runtime dependencies: `psycopg` 3 and `pydantic` (decision 75). Development: `pytest`, `ruff`, `mypy`. |
 | `config.py` | The profile switch |
 | `db.py` | Connecting, and the migration runner |
 | `migrations/0001_ledger.sql` | Three tables: `accounts`, `imports`, `transactions` |
@@ -885,8 +887,9 @@ import_file(db, account_id, data) -> ImportResult
 
 - **`data` is the file's bytes.** The file type is recognised from the content, not the name: a PDF starts with `%PDF`, and a NetBank CSV starts with its exact header line.
 - **The whole file lands or none of it does.** Everything runs in one database transaction.
-- **`ImportResult` carries counts and gaps:** the source, whether this exact file was already imported, first and last date, rows in the file, rows new, rows matched, rows enriched, rows unmatched, rows ignored, and a list of gaps.
-- **Three errors:** `UnrecognisedFile` (not a NetBank CSV or a statement PDF), `InvalidFile` (a row that cannot be read, with its line number), `StatementRejected` (with the reason).
+- **A statement imported a second time is judged afresh** (decision 78). It must still match 95% of its rows inside the stored dates. It then enriches only the rows no statement has enriched yet, and the result counts those as enriched. The file keeps its one `imports` record: the matched, unmatched and ignored counts become this run's, and the enriched count grows by this run's.
+- **`ImportResult` carries counts and gaps:** the source, whether this exact file was already imported, first and last date, rows in the file, rows new, rows matched, rows enriched, rows unmatched, rows ignored, Value Dates left out, and a list of gaps. The Value Date count is not stored on the import record: a statement is read afresh on every import.
+- **Four errors:** `UnrecognisedFile` (not a NetBank CSV or a statement PDF), `InvalidFile` (a row that cannot be read, with its line number), `StatementRejected` (with the reason), and `PdftotextMissing` (the `pdftotext` program is not installed, so no statement can be read). The first three are faults in the file. The fourth is a fault in the setup, and says how to fix it.
 - **Nothing about the file is kept except its hash, dates and counts.** Not its name, which can contain an account number. Not its text.
 
 **An uploaded file never touches the disk.** `pdftotext` reads the PDF from memory and returns the text to memory. This is stronger than "parsed and then deleted" (decision 33): there is nothing to delete. `import_file` itself never deletes or moves anything, so importing from your Downloads folder leaves your copy alone. Uploads are capped at 10 MB, by the upload route in Milestone 3 (decision 72).
@@ -907,6 +910,7 @@ The identity rule (same account, same amount, same balance, dated within 3 days)
 - A row in the file can claim at most one stored row, and a stored row can be claimed once.
 - Rows in the same file never match each other.
 - If several stored rows qualify, the nearest date wins.
+- If rows are alike in date, amount and balance, they pair up oldest with oldest (decision 74).
 
 Example: two $7.50 coffees on the same day leave different balances, so they are different rows and both are kept. A harder case: +$10, -$10, +$10 on one day gives two rows with the same amount *and* the same balance. Both are kept, because the second one finds its only possible match already claimed. When next week's export repeats those two rows, each claims one stored row and nothing is added.
 
@@ -931,14 +935,14 @@ Two details for whoever writes it:
 
 The text comes from `pdftotext -layout`, read into memory.
 
-1. **A row starts** on a line beginning with a day and month (`14 Dec`) at the page's date column. The date column is where the `Date Transaction` heading sits on that page.
-2. **A row ends** on the line that ends with a balance, such as `1,208.40 CR`. The figure just before the balance is the amount's size.
-3. **Lines in between belong to the row only if they start at the description column,** seven characters right of the date column. Everything else is dropped: page headers, the account number line, and the stray codes the bank prints in the margin.
+1. **A row starts** on a line beginning with a day and month (`14 Dec`) at the page's date column, give or take one character (decision 73). The date column is where the `Date Transaction` heading sits on that page.
+2. **A row ends** on the line that ends with a balance, such as `1,208.40 CR`. The figure just before the balance is the amount's size. A figure may have a dollar sign in front, which is not part of it.
+3. **Lines in between belong to the row only if they start at the description column,** seven characters right of the date column, give or take one character. One exception: a line holding only an amount and a balance ends the open row wherever it starts (decision 79). Everything else is dropped: page headers, the account number line, and the stray codes the bank prints in the margin.
 4. **The sign comes from the balance movement,** not from which column the amount is printed in. If the movement and the printed size disagree, the statement is rejected.
 5. **The year comes from the `OPENING BALANCE` line** and rolls over when the month goes backwards (December to January).
 6. **The statement must reconcile:** opening balance plus every row equals the closing balance. If not, it is rejected.
 7. **A dated line that never reaches a balance is a notice, not a transaction.** It is dropped.
-8. **`Value Date` becomes `purchase_date` only if it is 0 to 14 days before the posting date.** Anything else is ignored and counted.
+8. **`Value Date` becomes `purchase_date` only if it is 0 to 14 days before the posting date.** Anything else is ignored and counted: the parsed row is flagged, and the import result gives the count.
 9. **The raw description is the row's text lines joined,** with the Value Date removed.
 10. **The account number is read in memory for one purpose:** if it appears inside a raw description, it is masked before saving. It is never stored.
 
@@ -1144,7 +1148,7 @@ Each entry gives the choice, the alternatives considered, and why. All dated 202
 12. **Saving is the net of transfers to destinations confirmed in setup.** *Alternatives:* income minus spending; importing the savings account. *Why:* it uses data already in the export, stays honest when savings are drawn on, and only the user can say which transfers are savings.
 13. **A reasonable goal is three levels built from the user's own achievable weeks, explained by habit targets.** *Alternatives:* a rule of thumb such as 20% of pay; what is left over now. *Why:* a percentage ignores fixed costs, and the leftover only describes current behaviour.
 14. **Postgres.** *Alternatives:* SQLite, as first planned. *Why:* The owner will host it, and one database can also hold chat checkpoints and the guides index.
-15. **Plain SQL, integer cents, the category stored on the transaction, brand-level merchants.** *Alternatives:* an ORM (SQLModel); decimals; computing the category at query time; one merchant per description. *Why:* the tools are aggregate queries, evals check answers against SQL, and each choice keeps those queries simple and explainable.
+15. **Plain SQL, integer cents, the category stored on the transaction, brand-level merchants.** *Alternatives:* an ORM (SQLModel); decimals; computing the category at query time; one merchant per description. *Why:* the tools are aggregate queries, evals check answers against SQL, and each choice keeps those queries simple and explainable. *Changed by decision 76: database access goes through SQLAlchemy. The rest stands.*
 16. **Habits come from open merchant types, discovery on the leftovers, and declared habits.** *Alternatives:* grouping by a model at interview time only; a fixed type list; clustering name embeddings. *Why:* a fixed list cannot cover a new hobby, interview-time grouping freezes membership and varies between runs, and embeddings add nothing at a few hundred merchants.
 17. **One user per installation, a public repo, and a synthetic demo.** *Alternatives:* a private tool; a hosted multi-user service. *Why:* it gives a link anyone can try, without holding strangers' bank data. *Revised by decision 38: there is no hosted demo.*
 18. **One thread per cycle, with a right panel.** *Alternatives:* chat only; chat plus fixed Overview and Transactions pages; a dashboard with chat in a side panel. *Why:* The owner's design. The thread is the record of a cycle, and the panel shows detail on demand.
@@ -1202,12 +1206,19 @@ Entries 61 to 71 are the Milestone 1 design, also on 2026-12-12. Entry 71 was ad
 64. **The balance chain is checked by lining up each day's rows by their balances, with no stored order.** *Alternatives:* storing the bank's order from each file; checking only inside each file. *Why:* stored order needs renumbering whenever exports overlap, and a per-file check misses a gap between two exports. On the real data it found no false gap and caught every removed row.
 65. **A statement amount's sign comes from the balance movement, and rows are bounded by column position.** A statement that does not reconcile is rejected. *Alternatives:* reading the sign from the debit and credit columns; taking every line between two dates as part of the row. *Why:* column positions shift between pages, and the looser rule let stray lines into raw descriptions. The account number sits on every page header, so the row boundary is a privacy rule too.
 66. **A Value Date is used only if it is 0 to 14 days before the posting date.** *Alternatives:* trusting every Value Date. *Why:* almost every real one is in that window, and the few outside it would put a purchase on the wrong day.
-67. **Migration 0001 creates three tables, and each later table arrives with the milestone that uses it.** The runner is our own and forward only. *Alternatives:* creating every table now; Alembic or another migration tool. *Why:* a table with no code reading it is a guess, and a 30-line runner over numbered SQL files is easy to explain. Undo is the backup taken before each migration (decision 35).
+67. **Migration 0001 creates three tables, and each later table arrives with the milestone that uses it.** The runner is our own and forward only. *Alternatives:* creating every table now; Alembic or another migration tool. *Why:* a table with no code reading it is a guess, and a 30-line runner over numbered SQL files is easy to explain. Undo is the backup taken before each migration (decision 35). *Changed by decision 76: Alembic replaces the runner.*
 68. **The real database has no default address, and each test creates a new account.** *Alternatives:* a default real database beside the synthetic one; a new database per test. *Why:* reaching real data should take two deliberate steps, and the account column already isolates tests inside one file's database.
 69. **The synthetic generator builds one true history and derives both files from it, writing the statement as a real PDF with no library.** Its figures are invented. *Alternatives:* a PDF library; a statement text file that skips `pdftotext`; a persona built on the real averages. *Why:* a synthetic upload should take the same path as a real one, the hand-written PDF was tested, and the repo is public so real averages must not be in it.
 70. **A later session builds Milestone 1 from the written design, and the owner reviews it.** The owner writes the agent graph, the tools and the eval logic by hand, and Milestone 1 contains none of those. *Alternatives:* the owner writing the importer too. *Why:* the owner's choice. The importer is plumbing.
 71. **The two parsers are tested directly, as well as through `import_file`.** `parse_csv` takes the file's bytes and `parse_statement` takes the text `pdftotext` returns. Both are pure: no database. This changes the Milestone 1 test rule from four interfaces to six. *Alternatives:* testing parsing only through `import_file` (the agent's recommendation). *Why:* The owner's choice. A parsing failure then names the parser, and those tests need no database. The cost is that changing the shape of a parsed row breaks them.
 72. **The 10 MB upload cap is enforced by the upload route in Milestone 3, not by `import_file`.** Milestone 1 builds no size check. *Alternatives:* a size check inside `import_file` now. *Why:* the cap protects an upload endpoint, and in Milestone 1 the only caller is the command line, reading a file the owner chose.
+73. **A statement row's lines may sit one character either side of their column.** A row starts within one character of the page's date column, and its other lines start within one character of the description column. *Alternatives:* the exact column, as the statement rules were first written. *Why:* `pdftotext -layout` places text by position and can put a line one character off, and the rule that was tested against the real statements allowed for it. A line dropped for being one character off is lost with no error, and it may be the one holding the Value Date. Two characters off is still dropped.
+74. **Rows alike in date, amount and balance pair up oldest with oldest.** An export lists the newest row first and a statement the oldest. A stored row counts as older if an earlier import created it, and within one import if it was stored later. *Alternatives:* leaving the tie to the order rows were stored in. *Why:* that order paired them the wrong way round. On a day with Cafe X -$10, a refund +$10 and Cafe Y -$10, a statement gave each cafe row the other's raw description and purchase date, and a part-day download followed by the whole day stored Cafe X twice and lost Cafe Y. The rule is wrong only when a later export is imported before an earlier one that holds the older row, because the bank's row order is not stored (decision 64).
+75. **Every model is a Pydantic model.** That covers what other modules see (the parsed rows, the import result, the gap, the settings) and the working types private to a module. There are no dataclasses. Each model is strict: a field takes its own type only, so whole cents are never converted from text or a fraction. Each is frozen too, except a working type that is filled in as a file is read. `pydantic` joins `psycopg` as a runtime dependency. Settings still come from the environment with no settings library (decision 68). *Alternatives:* dataclasses in the domain modules, with Pydantic only for API shapes and model outputs (the agent's recommendation); Pydantic for the public models only. *Why:* the owner's choice. One kind of model throughout, and the FastAPI backend in Milestone 3 can return these models as they are, with no second type to keep in step.
+76. **Database access goes through SQLAlchemy 2, and migrations through Alembic.** Tables that are read and written one record at a time get mapped classes. Sums and groupings stay as SQL, run through the same session. A mapped class is private to its module, and modules still hand each other the Pydantic models of decision 75. Every function that touches the database takes its session as an argument, so production, tests and evals call the same function, each on its own database. This changes decisions 15 and 67. It is built as its own ticket at the end of Milestone 1: after the synthetic generator, and before the owner's check on real data, so that check runs on the code that stays. *Alternatives:* plain SQL through `psycopg` (decision 15); SQLModel, one class for both the table and the API shape. *Why:* the owner's choice. Most of the tables that arrive in Milestones 3 to 5 are read and written one record at a time, where hand-written SQL repeats itself, and switching costs least while there are three tables. Decision 15's reason, that evals check answers against SQL, is not a reason to avoid an ORM: an eval runs the same function the app runs (decision 77). SQLModel was passed over because its table classes skip validation.
+77. **One run function serves both the app and the evals.** Each graph has one function that runs it. The app and the evals both call that function, and anything an eval does differently is passed in as an argument. It is designed and built in the later milestones that add the agent. *Alternatives:* an eval that holds its own copy of the run function; tools written in raw SQL so that evals are easy to check. *Why:* a copy drifts, so a change to a prompt or a tool would reach the app and not the eval. And because an eval runs the same code as the app, ease of evaluating raw SQL is not a reason to do without an ORM (decision 76).
+78. **The same statement imported again enriches the rows stored since.** An export imported again stays a no-op. A repeat statement is judged afresh by the 95% rule, then fills in only the rows no statement has enriched yet, and keeps its one import record. *Alternatives:* the file hash making any repeat a no-op, as the spec first said; leaving it as an open question until the upload route is built. *Why:* a statement can arrive before the export that covers its last days. Say the March statement is imported when the stored rows stop at 20 March: its rows from the 21st to the 31st are ignored. Once a later export stores those days, the bank's file is still the same file, so a no-op would leave them without a purchase date for good.
+79. **A line holding only an amount and a balance ends the open row, wherever it sits.** With no row open, such a line is dropped. *Alternatives:* dropping it under the column rule (decision 65), as first built; rejecting the statement with its own reason. *Why:* such a line starts at neither column, so it was dropped. Most often that made a good statement fail the balance check. In one arrangement it passed with a wrong row: a +$20 credit ending that way and then a $10 debit left the balance moving by $10, so the credit was lost and the debit was read as money in. The balance check still guards the new rule: figures that do not add up reject the statement.
 
 ## Open questions
 

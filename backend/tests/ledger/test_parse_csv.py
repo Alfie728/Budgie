@@ -2,7 +2,10 @@ from datetime import date
 from itertools import pairwise
 from pathlib import Path
 
-from budgie.ledger import parse_csv
+import pytest
+from pydantic import ValidationError
+
+from budgie.ledger import ExportRow, parse_csv
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
@@ -54,3 +57,27 @@ def test_amounts_with_mixed_decimals_become_exact_cents() -> None:
 
     # -4.35 and -1.15 are the figures a float gets wrong: 4.35 * 100 is 434.99999999999994.
     assert [row.amount_cents for row in rows] == [-750, -2000, 3145, -435]
+
+
+def test_a_parsed_row_can_be_given_as_json() -> None:
+    rows = parse_csv((FIXTURES / "netbank_12_rows.csv").read_bytes())
+
+    assert rows[-1].model_dump(mode="json") == {
+        "posted_date": "2026-12-01",
+        "description": "Example Grocer (Sampleville)",
+        "amount_cents": -6420,
+        "balance_cents": 77795,
+    }
+
+
+@pytest.mark.parametrize("amount", [7.5, "750", None], ids=["a fraction", "text", "nothing"])
+def test_a_row_is_refused_when_its_amount_is_not_whole_cents(amount: object) -> None:
+    with pytest.raises(ValidationError):
+        ExportRow.model_validate(
+            {
+                "posted_date": date(2026, 12, 1),
+                "description": "Example Kiosk",
+                "amount_cents": amount,
+                "balance_cents": 100,
+            }
+        )

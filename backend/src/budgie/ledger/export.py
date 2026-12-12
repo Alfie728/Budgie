@@ -3,11 +3,11 @@
 import csv
 import io
 import re
-from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
 from budgie.ledger.errors import InvalidFile, UnrecognisedFile
+from budgie.model import Model
 
 HEADER = '"Transaction Date","Description","Amount","Balance"'
 
@@ -18,8 +18,7 @@ _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
 _MONEY = re.compile(r"-?\d{1,13}(\.\d{1,2})?")
 
 
-@dataclass(frozen=True)
-class ExportRow:
+class ExportRow(Model):
     posted_date: date
     description: str
     amount_cents: int

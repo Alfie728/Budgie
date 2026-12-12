@@ -2,7 +2,6 @@
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
 from datetime import date
 from typing import Literal
 
@@ -10,13 +9,20 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from budgie.ledger.chain import Gap, Row, find_gaps
+from budgie.ledger.errors import StatementRejected
 from budgie.ledger.export import parse_csv
+from budgie.ledger.pdf_text import pdf_text
+from budgie.ledger.statement import parse_statement
+from budgie.model import Model
 
 Source = Literal["csv", "statement"]
 
+# The share of a statement's rows that must match stored rows. This is what shows the
+# statement belongs to this account, with no account number stored (decision 33).
+_PERCENT_TO_ACCEPT = 95
 
-@dataclass(frozen=True)
-class ImportResult:
+
+class ImportResult(Model):
     source: Source
     already_imported: bool
     first_date: date | None
@@ -27,74 +33,170 @@ class ImportResult:
     rows_enriched: int
     rows_unmatched: int
     rows_ignored: int
+    # Statement rows whose Value Date fell outside the window and was left out (decision 66).
+    value_dates_ignored: int
     gaps: list[Gap]
 
 
-def import_file(db: psycopg.Connection, account_id: int, data: bytes) -> ImportResult:
-    """Take in one bank file. The whole file lands or none of it does."""
-    sha256 = hashlib.sha256(data).hexdigest()
-    with db.transaction():
-        stored = _stored_rows(db, account_id)
-        earlier = _already_imported(db, account_id, sha256)
-        if earlier is not None:
-            return replace(earlier, gaps=find_gaps(stored))
-
-        rows = parse_csv(data)
-        claims = _claim(rows, stored)
-        new_rows = [row for row, claimed in zip(rows, claims, strict=True) if claimed is None]
-
-        dates = [row.posted_date for row in rows]
-        result = ImportResult(
-            source="csv",
-            already_imported=False,
-            first_date=min(dates, default=None),
-            last_date=max(dates, default=None),
-            rows_total=len(rows),
-            rows_new=len(new_rows),
-            rows_matched=len(rows) - len(new_rows),
-            rows_enriched=0,
-            rows_unmatched=0,
-            rows_ignored=0,
-            gaps=find_gaps([*stored, *new_rows]),
-        )
-        import_id = _record_import(db, account_id, sha256, result)
-        with db.cursor() as cursor:
-            cursor.executemany(
-                "INSERT INTO transactions (account_id, posted_date, amount_cents, balance_cents,"
-                " description, created_by_import) VALUES (%s, %s, %s, %s, %s, %s)",
-                [
-                    (
-                        account_id,
-                        row.posted_date,
-                        row.amount_cents,
-                        row.balance_cents,
-                        row.description,
-                        import_id,
-                    )
-                    for row in new_rows
-                ],
-            )
-    return result
-
-
-@dataclass(frozen=True)
-class _Stored:
+class _Stored(Model):
     id: int
     posted_date: date
     amount_cents: int
     balance_cents: int
+    created_by_import: int
+    enriched: bool
+
+
+def import_file(db: psycopg.Connection, account_id: int, data: bytes) -> ImportResult:
+    """Take in one bank file. The whole file lands or none of it does.
+
+    An export imported a second time changes nothing. A statement imported a
+    second time enriches the rows stored since (decision 78).
+    """
+    sha256 = hashlib.sha256(data).hexdigest()
+    with db.transaction():
+        stored = _stored_rows(db, account_id)
+        earlier = _already_imported(db, account_id, sha256)
+        if data.startswith(b"%PDF"):
+            return _import_statement(
+                db, account_id, sha256, data, stored, again=earlier is not None
+            )
+        if earlier is not None:
+            return earlier.model_copy(update={"gaps": find_gaps(stored)})
+        return _import_export(db, account_id, sha256, data, stored)
+
+
+def _import_export(
+    db: psycopg.Connection, account_id: int, sha256: str, data: bytes, stored: list[_Stored]
+) -> ImportResult:
+    """An export creates transactions: every row that claims no stored row is new."""
+    rows = parse_csv(data)
+    claims = _claim(rows, stored, newest_first=True)
+    new_rows = [row for row, claimed in zip(rows, claims, strict=True) if claimed is None]
+
+    dates = [row.posted_date for row in rows]
+    result = ImportResult(
+        source="csv",
+        already_imported=False,
+        first_date=min(dates, default=None),
+        last_date=max(dates, default=None),
+        rows_total=len(rows),
+        rows_new=len(new_rows),
+        rows_matched=len(rows) - len(new_rows),
+        rows_enriched=0,
+        rows_unmatched=0,
+        rows_ignored=0,
+        value_dates_ignored=0,
+        gaps=find_gaps([*stored, *new_rows]),
+    )
+    import_id = _record_import(db, account_id, sha256, result)
+    with db.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO transactions (account_id, posted_date, amount_cents, balance_cents,"
+            " description, created_by_import) VALUES (%s, %s, %s, %s, %s, %s)",
+            [
+                (
+                    account_id,
+                    row.posted_date,
+                    row.amount_cents,
+                    row.balance_cents,
+                    row.description,
+                    import_id,
+                )
+                for row in new_rows
+            ],
+        )
+    return result
+
+
+def _import_statement(
+    db: psycopg.Connection,
+    account_id: int,
+    sha256: str,
+    data: bytes,
+    stored: list[_Stored],
+    *,
+    again: bool,
+) -> ImportResult:
+    """A statement enriches the stored rows its rows claim. It never creates one.
+
+    `again` says this exact file was imported before. It is judged afresh and
+    then enriches only the rows no statement has enriched yet.
+    """
+    rows = parse_statement(pdf_text(data))
+    # Only rows dated inside the stored range can be judged. The rest are ignored.
+    stored_dates = [row.posted_date for row in stored]
+    first, last = min(stored_dates, default=None), max(stored_dates, default=None)
+    in_range = [row for row in rows if first and last and first <= row.posted_date <= last]
+    if not in_range:
+        raise StatementRejected(
+            "None of its rows fall inside the dates already stored, so there is nothing"
+            " to match it against. Import the export that covers this statement first."
+        )
+    claims = _claim(in_range, stored, newest_first=False)
+    matched = [(row, claimed) for row, claimed in zip(in_range, claims, strict=True) if claimed]
+    if len(matched) * 100 < len(in_range) * _PERCENT_TO_ACCEPT:
+        raise StatementRejected(
+            f"{len(matched)} of its {len(in_range)} rows inside the stored date range match"
+            f" stored transactions, and at least {_PERCENT_TO_ACCEPT}% must."
+            " It may belong to another account."
+        )
+
+    enriched = [(row, claimed) for row, claimed in matched if not (again and claimed.enriched)]
+
+    dates = [row.posted_date for row in rows]
+    result = ImportResult(
+        source="statement",
+        already_imported=again,
+        first_date=min(dates, default=None),
+        last_date=max(dates, default=None),
+        rows_total=len(rows),
+        rows_new=0,
+        rows_matched=len(matched),
+        rows_enriched=len(enriched),
+        rows_unmatched=len(in_range) - len(matched),
+        rows_ignored=len(rows) - len(in_range),
+        value_dates_ignored=sum(row.value_date_ignored for row in rows),
+        gaps=find_gaps(stored),
+    )
+    if again:
+        import_id = _record_statement_again(db, account_id, sha256, result)
+    else:
+        import_id = _record_import(db, account_id, sha256, result)
+    with db.cursor() as cursor:
+        cursor.executemany(
+            "UPDATE transactions SET purchase_date = %s, raw_description = %s,"
+            " enriched_by_import = %s WHERE id = %s",
+            [
+                (row.purchase_date, row.raw_description, import_id, claimed.id)
+                for row, claimed in enriched
+            ],
+        )
+    return result
 
 
 def _stored_rows(db: psycopg.Connection, account_id: int) -> list[_Stored]:
     rows = db.execute(
-        "SELECT id, posted_date, amount_cents, balance_cents FROM transactions"
-        " WHERE account_id = %s",
+        "SELECT id, posted_date, amount_cents, balance_cents, created_by_import,"
+        " enriched_by_import IS NOT NULL FROM transactions WHERE account_id = %s",
         (account_id,),
     ).fetchall()
-    return [_Stored(*row) for row in rows]
+    return [
+        _Stored(
+            id=row_id,
+            posted_date=posted_date,
+            amount_cents=amount_cents,
+            balance_cents=balance_cents,
+            created_by_import=created_by_import,
+            enriched=enriched,
+        )
+        for row_id, posted_date, amount_cents, balance_cents, created_by_import, enriched in rows
+    ]
 
 
-def _claim(rows: Sequence[Row], stored: list[_Stored]) -> list[_Stored | None]:
+def _claim(
+    rows: Sequence[Row], stored: list[_Stored], *, newest_first: bool
+) -> list[_Stored | None]:
     """The identity rule, one to one (decision 63): the stored row each file row claims, if any.
 
     Two rows are the same transaction if they share amount and balance and are
@@ -103,6 +205,12 @@ def _claim(rows: Sequence[Row], stored: list[_Stored]) -> list[_Stored | None]:
     row's own date always gets it ahead of a look-alike a day or two away.
     Only rows stored before this file are offered, so rows in one file never
     match each other.
+
+    Rows alike in date, amount and balance pair up oldest with oldest
+    (decision 74). `newest_first` says which way the file runs: an export lists
+    the newest row first and a statement the oldest. A stored row is taken to
+    be older if an earlier import created it, and within one import if it was
+    stored later, because an export is stored in its own order.
     """
     by_figures: dict[tuple[int, int], list[_Stored]] = {}
     for candidate in stored:
@@ -110,13 +218,19 @@ def _claim(rows: Sequence[Row], stored: list[_Stored]) -> list[_Stored | None]:
         by_figures.setdefault(figures, []).append(candidate)
 
     pairs = [
-        (abs((candidate.posted_date - row.posted_date).days), candidate.id, index, candidate)
+        (
+            abs((candidate.posted_date - row.posted_date).days),
+            (candidate.created_by_import, -candidate.id),
+            -index if newest_first else index,
+            index,
+            candidate,
+        )
         for index, row in enumerate(rows)
         for candidate in by_figures.get((row.amount_cents, row.balance_cents), [])
     ]
     claims: list[_Stored | None] = [None] * len(rows)
     claimed: set[int] = set()
-    for days_apart, _, index, candidate in sorted(pairs, key=lambda pair: pair[:3]):
+    for days_apart, _, _, index, candidate in sorted(pairs, key=lambda pair: pair[:3]):
         if days_apart <= 3 and claims[index] is None and candidate.id not in claimed:
             claims[index] = candidate
             claimed.add(candidate.id)
@@ -126,8 +240,8 @@ def _claim(rows: Sequence[Row], stored: list[_Stored]) -> list[_Stored | None]:
 def _already_imported(db: psycopg.Connection, account_id: int, sha256: str) -> ImportResult | None:
     """The result for a file whose hash is already recorded, or None if it is new.
 
-    Importing it again changes nothing, so nothing is new or enriched this
-    time, and the rows it once added count as already stored.
+    Importing an export again changes nothing, so nothing is new this time, and
+    the rows it once added count as already stored.
     """
     row = db.execute(
         "SELECT source, first_date, last_date, rows_total, rows_new + rows_matched,"
@@ -148,6 +262,7 @@ def _already_imported(db: psycopg.Connection, account_id: int, sha256: str) -> I
         rows_enriched=0,
         rows_unmatched=rows_unmatched,
         rows_ignored=rows_ignored,
+        value_dates_ignored=0,
         gaps=[],
     )
 
@@ -171,14 +286,43 @@ def _record_import(
             result.rows_enriched,
             result.rows_unmatched,
             result.rows_ignored,
-            Jsonb(
-                [
-                    {"after": gap.after.isoformat(), "before": gap.before.isoformat()}
-                    for gap in result.gaps
-                ]
-            ),
+            _gaps_json(result.gaps),
         ),
     ).fetchone()
     assert row is not None
     import_id: int = row[0]
     return import_id
+
+
+def _record_statement_again(
+    db: psycopg.Connection, account_id: int, sha256: str, result: ImportResult
+) -> int:
+    """Bring a statement's one record up to date, and return its id.
+
+    A file keeps one record however often it is imported. Its matched, unmatched
+    and ignored counts become this run's. Its enriched count grows by this run's,
+    so it holds every row the file has enriched.
+    """
+    row = db.execute(
+        "UPDATE imports SET rows_matched = %s, rows_enriched = rows_enriched + %s,"
+        " rows_unmatched = %s, rows_ignored = %s, gaps = %s"
+        " WHERE account_id = %s AND sha256 = %s RETURNING id",
+        (
+            result.rows_matched,
+            result.rows_enriched,
+            result.rows_unmatched,
+            result.rows_ignored,
+            _gaps_json(result.gaps),
+            account_id,
+            sha256,
+        ),
+    ).fetchone()
+    assert row is not None
+    import_id: int = row[0]
+    return import_id
+
+
+def _gaps_json(gaps: Sequence[Gap]) -> Jsonb:
+    return Jsonb(
+        [{"after": gap.after.isoformat(), "before": gap.before.isoformat()} for gap in gaps]
+    )

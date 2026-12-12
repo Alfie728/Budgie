@@ -492,3 +492,45 @@ def test_a_hole_after_a_first_day_that_ends_where_it_began_is_found(
     )
 
     assert result.gaps == [Gap(after=date(2027, 1, 19), before=date(2027, 1, 25))]
+
+
+def test_a_part_day_download_then_the_whole_day_keeps_each_twin_row_its_own_description(
+    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+) -> None:
+    # One day where the balance returns to $90: Cafe X -$10, a refund +$10, Cafe Y -$10.
+    # The two cafe rows share a date, an amount and a balance. The first download was
+    # taken after Cafe X only, so the stored row is the older of the two.
+    kiosk = b'"19/01/2027","Example Kiosk","-5","100"\n'
+    cafe_x = b'"20/01/2027","Example Cafe X","-10","90"\n'
+    refund = b'"20/01/2027","Refund Example Shop","10","100"\n'
+    cafe_y = b'"20/01/2027","Example Cafe Y","-10","90"\n'
+    import_file(conn, account_id, HEADER + cafe_x + kiosk)
+
+    result = import_file(conn, account_id, HEADER + cafe_y + refund + cafe_x + kiosk)
+
+    assert (result.rows_total, result.rows_new, result.rows_matched) == (4, 2, 2)
+    assert sorted(row[1] for row in stored_rows(reader, account_id)) == [
+        "Example Cafe X",
+        "Example Cafe Y",
+        "Example Kiosk",
+        "Refund Example Shop",
+    ]
+
+
+def test_an_import_result_can_be_given_as_json(conn: psycopg.Connection, account_id: int) -> None:
+    result = import_file(conn, account_id, fixture_rows_dated(1, 2, 3, 11, 12))
+
+    assert result.model_dump(mode="json") == {
+        "source": "csv",
+        "already_imported": False,
+        "first_date": "2026-12-01",
+        "last_date": "2026-12-12",
+        "rows_total": 5,
+        "rows_new": 5,
+        "rows_matched": 0,
+        "rows_enriched": 0,
+        "rows_unmatched": 0,
+        "rows_ignored": 0,
+        "value_dates_ignored": 0,
+        "gaps": [{"after": "2026-12-03", "before": "2026-12-11"}],
+    }

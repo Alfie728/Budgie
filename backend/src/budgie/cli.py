@@ -9,7 +9,14 @@ from pathlib import Path
 import psycopg
 
 from budgie import config, db
-from budgie.ledger import ImportResult, InvalidFile, UnrecognisedFile, import_file
+from budgie.ledger import (
+    ImportResult,
+    InvalidFile,
+    PdftotextMissing,
+    StatementRejected,
+    UnrecognisedFile,
+    import_file,
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -17,7 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="run the migrations on this profile's database")
     import_command = commands.add_parser("import", help="import one bank file and print its counts")
-    import_command.add_argument("file", type=Path, help="a NetBank export")
+    import_command.add_argument("file", type=Path, help="a NetBank export or a statement PDF")
     args = parser.parse_args(argv)
 
     try:
@@ -54,14 +61,17 @@ def _import(conn: psycopg.Connection, settings: config.Settings, file: Path) -> 
 
     try:
         result = import_file(conn, _the_account(conn), data)
-    except (UnrecognisedFile, InvalidFile) as error:
+    except (UnrecognisedFile, InvalidFile, StatementRejected, PdftotextMissing) as error:
         conn.rollback()
         return _fail(str(error))
 
     kind = "an export" if result.source == "csv" else "a statement"
     if result.already_imported:
         print(f"This exact file was already imported on the {settings.profile} profile.")
-        print("Nothing changed.")
+        if result.rows_enriched:
+            print("This time it enriched rows stored since then.")
+        else:
+            print("Nothing changed.")
     else:
         print(f"Imported {kind} on the {settings.profile} profile.")
     _print_counts(result)
@@ -90,10 +100,11 @@ def _print_counts(result: ImportResult) -> None:
         ("Enriched", result.rows_enriched),
         ("Unmatched", result.rows_unmatched),
         ("Ignored", result.rows_ignored),
+        ("Value Dates left out", result.value_dates_ignored),
         ("Gaps", len(result.gaps) or "none"),
     ]
     for label, value in counts:
-        print(f"  {label:<18}{value}")
+        print(f"  {label:<22}{value}")
     for gap in result.gaps:
         print(f"  Rows are missing between {_day(gap.after)} and {_day(gap.before)}.")
 
