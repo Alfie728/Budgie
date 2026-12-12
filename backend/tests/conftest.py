@@ -58,6 +58,13 @@ def conn(database_url: str) -> Iterator[psycopg.Connection]:
 
 
 @pytest.fixture
+def reader(database_url: str) -> Iterator[psycopg.Connection]:
+    """A second connection, so a test sees only what an import committed."""
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        yield connection
+
+
+@pytest.fixture
 def account_id(conn: psycopg.Connection) -> int:
     """A new account, so tests in one file cannot see each other's rows."""
     row = conn.execute(

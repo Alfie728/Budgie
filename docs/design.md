@@ -1232,6 +1232,7 @@ Every architecture item is decided (decisions 31 to 71), and Milestone 1 is desi
 | Can older statements be downloaded, and can one be requested on demand? | Any time | Older rows keep posting dates only |
 | Do purchases with no Value Date settle the same day? Assumed. One more sign that they do: no real row prints a Value Date equal to its posting date, so the bank seems to print it only when the two differ. | Any time | Day-of-week evidence for those rows is off by the posting lag |
 | Does Neon offer Postgres 17 with pgvector? Local development and tests are designed on that version. | Milestone 6 | Change the local image to the version Neon offers |
+| Does a transaction keep the same date from one export to the next? If it does, an export row could match on its own date only. Today a new row that repeats a stored row's amount and balance within 3 days is taken for it when the two exports do not overlap: stored +$10 on 19 Jan leaving $110, then an export starting 20 Jan with another +$10 on 21 Jan leaving $110. The row is dropped and a gap is reported. | When two overlapping real exports can be compared | The identity rule stays at 3 days for both sources (decision 63) |
 
 ### Values to tune
 

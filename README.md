@@ -28,9 +28,17 @@ make lint   # ruff and mypy
 
 `make test` starts Postgres if it is not running. GitHub runs the same checks on every push.
 
+## Import a bank file
+
+```sh
+make import FILE=backend/tests/fixtures/netbank_12_rows.csv
+```
+
+This imports one NetBank export and prints counts only: rows in the file, new, already stored, and any gap in the balance chain. It never prints a transaction, and it leaves your file where it is. Importing the same file twice, or next week's overlapping export, adds only what is new.
+
 ## Settings
 
-Budgie runs on one of two profiles. `synthetic` is the default and holds made-up data. `real` holds your own bank data, and reaching it takes two deliberate steps: an address for the real database in `.env`, and `PROFILE=real` on the command.
+Budgie runs on one of two profiles. `synthetic` is the default and holds made-up data. `real` holds your own bank data, and reaching it takes two deliberate steps: an address for the real database in `.env`, and `PROFILE=real` on the command, as in `make import FILE=<path> PROFILE=real`.
 
 [`.env.example`](.env.example) lists the four settings. Copy it to `.env` to change one.
 
