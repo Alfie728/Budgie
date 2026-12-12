@@ -1,0 +1,19 @@
+# Bank files are blocked twice: by folder and by file type.
+# The only .csv and .pdf files in the repo are invented test fixtures.
+/data/
+*.csv
+*.pdf
+!/backend/tests/fixtures/**/*.csv
+!/backend/tests/fixtures/**/*.pdf
+
+# Settings
+.env
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+.DS_Store

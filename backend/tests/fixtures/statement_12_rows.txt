@@ -1,0 +1,36 @@
+     MX SAMPLE PERSONA                  Statement 9          (Page 1 of 1)
+     1 EXAMPLE STREET                   Account Number    06 2000 12345678
+     SAMPLEVILLE NSW 2000               Period    1 Dec 2026 - 15 Dec 2026
+
+     Date Transaction                                   Debit     Credit       Balance
+     01 Dec 2026 OPENING BALANCE                                              842.15 CR
+     01 Dec EXAMPLE GROCER SAMPLEVILLE NS AUS
+            Card xx1234
+            Value Date 28/11/2026                       64.20                 777.95 CR
+     02 Dec Transfer To Landlord NetBank
+            rent                                       620.00                 157.95 CR
+     03 Dec Direct Debit 000001 EXAMPLE STREAMING
+            EXS-0099                                    20.00                 137.95 CR
+     04 Dec Direct Credit 000002 EXAMPLE PTY LTD
+            Salary                                              2,150.00    2,287.95 CR
+     04 Dec EXAMPLE EATS SYDNEY NS AUS
+            Card xx1234
+            Value Date 02/12/2026                       28.90               2,259.05 CR
+     05 Dec EXAMPLE CAFE SYDNEY NS AUS
+            Card xx1234
+            Value Date 03/12/2026                        7.50               2,251.55 CR
+     05 Dec EXAMPLE CAFE SYDNEY NS AUS
+            Card xx1234
+            Value Date 03/12/2026                        7.50               2,244.05 CR
+     08 Dec SQ *EXAMPLE TEA HOUSE MOCKFORD NS AUS
+            Card xx1234
+            Value Date 06/12/2026                        6.80               2,237.25 CR
+     09 Dec Refund EXAMPLE GROCER SAMPLEVILLE NS AUS
+            Card xx1234                                            31.45    2,268.70 CR
+     10 Dec Transfer To A Friend CommBank App dinner,
+            drinks                                      40.00               2,228.70 CR
+     11 Dec EXAMPLE BURGER MOCKFORD NS AUS
+            Card xx1234
+            Value Date 09/12/2026                       15.95               2,212.75 CR
+     12 Dec Transfer To Savings NetBank                300.00               1,912.75 CR
+     15 Dec 2026 CLOSING BALANCE                                            1,912.75 CR

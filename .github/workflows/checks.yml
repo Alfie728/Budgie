@@ -1,0 +1,45 @@
+name: Checks
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+
+    services:
+      # The same image and settings as compose.yaml.
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: budgie
+          POSTGRES_PASSWORD: budgie
+          POSTGRES_DB: budgie_synthetic
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U budgie -d budgie_synthetic"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pdftotext
+        run: sudo apt-get update && sudo apt-get install --yes poppler-utils
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install the backend
+        run: uv sync --locked
+        working-directory: backend
+
+      - name: Lint and type checks
+        run: make lint
+
+      - name: Tests
+        run: uv run pytest
+        working-directory: backend

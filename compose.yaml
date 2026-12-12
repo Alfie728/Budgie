@@ -1,0 +1,23 @@
+name: budgie
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: budgie
+      POSTGRES_PASSWORD: budgie
+      POSTGRES_DB: budgie_synthetic
+    ports:
+      # Local only. Port 5433 leaves 5432 to a Postgres already on the machine.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, so it stays unhealthy while the first start is still initialising.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U budgie -d budgie_synthetic"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
