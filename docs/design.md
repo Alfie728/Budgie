@@ -1,0 +1,1279 @@
+# Budgie: design
+
+Budgie is a personal finance agent for one person running their own copy. It reads CommBank exports, shows where the money went against a budget, tracks spending habits and savings goals, and sends reminders through Telegram.
+
+This is the public design, agreed on 2026-12-12 before any code was written. It holds the scope, the architecture, the detailed design for Milestone 1, the decision log, the open questions and the milestones. The words it uses are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+
+- **No real bank data appears here.** Rules were tested against a real export, and the counts from those tests are kept privately. Every figure in an example is made up.
+- **Specs, briefs and tickets are written from this document.** Anything it does not settle is listed under "Open questions".
+- **Working agreement.** The owner writes the agent graph, the tools and the eval logic by hand. Agents may build the rest, scaffold and review.
+
+## Scope
+
+### Who it is for
+
+One user per installation. The public repo works for anyone with a CommBank account who runs their own copy. There is no hosted demo: a recorded walkthrough and `make demo` on a fresh clone show it on synthetic data (decision 38). No sign-in code and no multi-user service in v1. Every table keeps an account column so a user layer can be added later.
+
+### The three questions
+
+1. **Where did my money go this cycle, against my budget?** A budget-versus-actual table in the user's own budget lines, ending in savings.
+2. **What are my habits costing me?** Per habit: this cycle against its target and its earlier average.
+3. **How much can I spend before payday and still hit my saving goal?** One safe-to-spend figure, computed by code.
+
+"Useful weekly" means one review that can be read in under 30 seconds: total against budget, the habit furthest over target, safe-to-spend, goal pace, and at most one suggestion.
+
+### In v1
+
+- CSV import, statement PDF enrichment, and a synthetic generator that mimics both, including the posting lag.
+- Categorisation with corrections that stick.
+- Setup that detects income, commitments, savings transfers and one-offs, then proposes a budget and a savings goal.
+- Thread-per-cycle web app with a right panel, working on a phone.
+- A supervisor with five specialists: Spending, Subscriptions, Savings, Habits, Guides.
+- Habit cards, discovery of new patterns, suggestions, and the weekly reminder plan.
+- Subscription "to cancel" tracking, short-term and long-term goals, "what if" projections.
+- Guides with citations (RAG), and conversation summaries.
+- Send-only Telegram messages.
+- Evals on synthetic data.
+
+### Out of v1
+
+- Shortcuts Wallet automation.
+- Clustering purchases by place and day, for habits paid mostly at stalls or in cash. A habit like that is added by hand in the interview instead.
+- Clustering merchant-name embeddings, and day-and-place clustering. Both are recorded as later options.
+- Importing a second account, more than one goal of each kind, investment tracking.
+- Banks other than CommBank.
+- Sign-in built into the app, and multi-user hosting.
+- Replying to Budgie in Telegram, a daily summary, and separate budget alerts.
+
+### Data sources
+
+- **The weekly NetBank CSV creates transactions.** It is the only source of rows.
+- **Statement PDFs enrich them.** A statement import fills `purchase_date` and `raw_description` on existing rows and never inserts.
+- See "What the bank's files look like" under Architecture for why.
+
+### Categories
+
+Finer categories, each mapped to one budget line. The list is general, not shaped around one person. Budget lines are personal settings that map onto it.
+
+| Group | Categories |
+|---|---|
+| Housing | Rent or mortgage, Utilities, Internet and phone, Home and furnishings |
+| Food | Groceries, Eating out |
+| Transport | Public transport, Rideshare and taxi, Fuel, Tolls, Parking, Car repayments, Car insurance and registration, Car maintenance |
+| Health | Health insurance, Medical and pharmacy, Fitness |
+| Lifestyle | Shopping, Entertainment, Subscriptions, Hobbies and sport, Travel, Personal care, Gifts and donations |
+| Family | Childcare and kids, Pets |
+| Financial | Bank fees and interest, Loan and credit repayments, Tax, Other insurance, Education |
+| Other | Uncategorised |
+
+Four buckets sit outside spending: Income, Savings, Own-account transfer, Excluded (one-offs such as tax, fees and large transfers, kept visible but out of the budget table).
+
+A new category needs a written definition and example merchants before it is added.
+
+### Categorisation
+
+Merchants are categorised, not transactions.
+
+1. **Order of precedence:** the user's correction, then structural rules in code (own-account transfers, payroll, fees, interest), then the merchant table, then the model.
+2. **The model is called only for merchants it has not seen**, in batches. Its answer is saved with a confidence score. The same call picks a merchant type (see Habits).
+3. **A correction applies to the merchant by default**, past and future, with an option to change one transaction only.
+4. **Transfers are keyed on payee plus memo.** The payee's usual category is the fallback when the memo is empty.
+5. **Low-confidence results go to a review queue**, capped at five a week.
+6. **A transfer with a new payee or memo goes to the model with both** (decision 31, which reversed the earlier rule that person names never go to the model). The account number, BSB and the user's own name and address never do.
+
+### Setup
+
+Code detects each item and the chat asks the user to confirm it. Nothing is saved without confirmation.
+
+| Step | Code detects | The user confirms |
+|---|---|---|
+| 1. Income | Recurring credits by payer and rhythm | Which credits are income. Large irregular credits are asked about. |
+| 2. Commitments | Recurring fixed costs | The list, as one table with accept-all and edit |
+| 3. Savings transfers | Transfers to own accounts, with savings-like memos, to investment platforms, or regular round amounts | For each destination: savings, a spending float, paying a person, or exclude |
+| 4. One-offs | Large non-recurring flows | Exclude from the budget or keep |
+| 5. Budget | A proposed amount for every line | Accept or change amounts |
+| 6. Savings goal | A proposed goal with the sums shown | Pick a level |
+| 7. Habits | Recurring spending patterns | One card at a time |
+
+Steps 1 to 4 are confirmed in batches. Only habits and ambiguous transfers go one at a time.
+
+### Budget and goals
+
+- **Budgie proposes the budget from the data.** It never changes a budget amount on its own afterwards.
+- **Three kinds of line.** Fixed (expected amount each cycle, flagged only if it differs). Flexible (actual against budget each cycle). Reserve (year-to-date spend against year-to-date set-aside, for lumpy bills such as registration).
+- **Each line has two more properties:** how fast it can change (now, at the next bill, or over months) and whether a change is temporary.
+- **Cycle.** The budget period is chosen in setup and defaults to the detected pay rhythm. Weekly runs Monday to Sunday, fortnightly starts on payday, monthly follows the calendar month. A change applies from the next cycle.
+- **Saving is measured as the net of transfers to destinations confirmed as savings**, minus anything moved back.
+- **A reasonable goal is offered at three levels**, with the arithmetic shown. Hold is the current saving rate. Steady budgets flexible lines at a level the user already hits in roughly one week in three. Stretch uses the best quarter of weeks. Under the chosen level Budgie lists which habit changes close the gap.
+- **Two kinds of goal, one of each at a time.** Long-term is an ongoing rate, optionally toward a named amount and date. Short-term is a set amount by a date up to about three months away, met by a time-boxed plan whose targets return to normal afterwards.
+- **A short-term goal is planned from temporary cuts first.** If they fall short, Budgie shows the gap and asks whether to draw on long-term saving for those cycles, with the delay shown. It never diverts long-term saving on its own.
+- **Safe-to-spend is computed by code:** pay received this cycle, minus the savings target, minus fixed and reserve amounts, minus flexible spending so far. It is always "as of the last upload".
+- **Low cash.** After each upload, code projects the balance at the next payday. If it falls below a buffer, the review leads with a warning and the fastest cuts that cover the gap.
+
+### Habits
+
+- **First habits:** food delivery, tea and boba, fast food.
+- **Three ways a habit is found.**
+  - *Open merchant types.* When a merchant is first seen, the tagger picks a type from a list or proposes a new one, which stays provisional until the user confirms it. A habit is one or more types, plus merchants added or removed by the user.
+  - *Discovery.* On every upload, one model call looks only at what the types cannot explain and proposes a new habit, a new type, or attaching merchants to an existing habit.
+  - *Declared.* The user says in chat that they are starting something, and Budgie creates the card straight away.
+- **New pattern rule:** active in each of the last three weeks with at least three purchases, not already in a habit, not dismissed. The user is told as soon as it qualifies. A dismissed pattern is not raised again.
+- **Only the user can make a habit or a type permanent.**
+
+**Habit card**
+
+| Part | Fields | Written by |
+|---|---|---|
+| Evidence | Member merchants, spend and count per week, typical amount, weekday spread, trend against the prior 8 weeks, share of evidence with real purchase dates | Code, on every upload |
+| Stated | Days, time window, place, trigger or context in the user's words | The user, confirmed |
+| Plan | Intent (keep, reduce, stop, ignore), one target as a dollar cap or a count cap, whether reminders are allowed | The user, confirmed |
+
+Plus status, confirmed date and version. Editing a card creates a new version.
+
+### Suggestions
+
+- **Built from the user's own data, in five forms:** frequency, swap (only a substitute the user already buys), timing, size, drift.
+- **Each shows its evidence and its saving per cycle.** Code computes both. The model words it.
+- **One per review**, the one with the largest saving, weighted by past responses.
+- **Accepting one turns it into the habit card's target**, after confirmation.
+- **Nothing is off-limits.** A habit can be suggested in any review. A given fixed commitment comes up at most once every three months, and at most one review in four leads with a fixed commitment. A short-term goal that habit cuts cannot reach, a low-cash warning, or three cycles behind on the long-term goal make fixed commitments more likely.
+- **Anything can be snoozed:** one, three or six months, or until turned back on. Declining without choosing snoozes for one month. Marking a habit "keep" is the same as snoozing it until that changes.
+- **No generic advice.** A general technique may come from a guide, with its citation, alongside a data-backed suggestion.
+- **Habits says where to cut. Savings says what the cut is worth.**
+
+### Web app
+
+| Area | Shows |
+|---|---|
+| Left sidebar | A pinned Setup thread, then one thread per cycle, newest first |
+| Centre | The chat for that cycle |
+| Right panel | Opens when a card or link in the chat is clicked, like an artifact |
+
+1. **Threads exist for every cycle in the history**, created when first opened. An old one opens with an Overview card built from data, with no model call until the user asks something.
+2. **There is no free-floating chat.** A question that spans cycles is asked in the current thread, and the agent can see all history.
+3. **Cards are snapshots with an as-of date. The panel is live.**
+4. **The panel is read-only except for categories.** Budgets, goals and habit cards change only through chat, with confirmation.
+5. **Opening a thread on a wide screen opens its Overview in the panel.**
+6. **Panel contents:** Overview (the budget table), Transactions for the cycle with the review queue, a habit card, the savings goal, the reminder plan, a cited guide.
+7. **Thread cards:** cycle opening, each import, the review, new pattern found, cycle close.
+8. **Old threads are an archive.** Anything needing a decision appears in the current thread's latest review.
+9. **It must work on a phone**, with the panel as a slide-up sheet, because Telegram links open there.
+
+### Specialists
+
+The user talks to one Budgie. A small label on each answer shows which specialists were called.
+
+| Specialist | Answers | Does unprompted |
+|---|---|---|
+| Spending | Where money went, comparisons between cycles, what habits cost | The Overview and the review after each upload |
+| Subscriptions | What is paid on repeat, what has gone up in price | Flags a new subscription or a price rise |
+| Savings | "Can I afford X before payday?", "What if I cut delivery to once a week?" | Goal pace in each review, the payday note |
+| Habits | How to cut back, what patterns are new | Discovery, the interview, suggestions, the reminder plan |
+| Guides | General money questions | Cites a guide when Budgie introduces a concept |
+
+- **Cancelling a subscription is a tracked intention.** The user marks one "to cancel", Budgie reminds them before the next charge, and later uploads confirm the charge has stopped.
+- **"What if" questions get a projection computed by code.**
+- **Guides come from an open corpus** (decision 43): the US consumer finance bureau's public-domain material, plus Australian CC BY pages from ACCC and Scamwatch. Citations open in the panel, and an answer names the country of its source. Moneysmart was the first choice, but reproducing it needs ASIC's written permission.
+
+### Telegram
+
+Send-only. No buttons, no replies. Every message carries one link into the current thread.
+
+| Message | When |
+|---|---|
+| Export reminder | Monday 8:00am, one repeat on Wednesday if nothing was uploaded |
+| Review ready | After each upload. One message, with the first line set by what matters most: low cash, then off track, then on track. |
+| Habit reminder | Before the habit's usual time |
+| Payday note | Payday morning |
+| New pattern found | As soon as it qualifies |
+
+- **Two reminder forms.** *Skip and save*, when on track: what skipping tonight keeps toward the goal. *Over budget*, when the last upload shows the user over budget or behind on the goal: how far over, the projected shortfall, and what skipping saves. The second form always says "as of" and the date.
+- **Cap:** one reminder a day and four a week across all habits. The habit furthest over target wins a contested slot.
+- **Quiet hours:** 9:00pm to 8:00am Sydney time. A reminder due in quiet hours is dropped, not delayed.
+- **Wording:** the fact and the saving, with no judgement and no exclamation marks.
+- **Monday for the export** because almost nothing posts on Sunday or Monday, so a Monday export holds a complete Monday-to-Sunday posting week.
+
+**Feedback on reminders** is given once per habit in the review, not per message. Each nudged habit gets a row showing how many were sent, the result against target, and four choices: keep, change time, fewer, pause. Tapping nothing means keep. If a habit stays over target for three reviews running despite reminders, Budgie raises it. Whether reminders work is measured from spending against target.
+
+### Uploads and stale data
+
+- **Files are attached in the chat composer** of the current thread, CSV and PDFs alike. Budgie replies with an import card.
+- **A file spanning several cycles is sorted by date into the right ones.**
+- **A gap in the balance chain is reported with the missing dates.** Nothing is guessed.
+
+| Data age | Behaviour |
+|---|---|
+| Up to 10 days | Normal. Both reminder forms. |
+| 11 to 21 days | "Skip and save" reminders only |
+| Over 21 days | Reminders stop, with one message saying so. The Monday export reminder continues. |
+
+The first review after a gap covers the whole gap in one message.
+
+### Guardrails
+
+- No financial product recommendations: no specific accounts, loans, insurers, funds or shares.
+- No moving money, and no claim that it has.
+- General guidance is labelled as general information, with its source.
+- Figures about the user's money always come from their data.
+- The model never produces a number. Code supplies every figure.
+
+### Success measures
+
+**Personal, after eight weeks of real use**
+
+| Measure | Target |
+|---|---|
+| Uploads | 7 of 8 weeks |
+| The main habit | At or under its card's target in 6 of 8 weeks |
+| Savings | Chosen goal level met in 3 of 4 cycles |
+| Overdraw fees | None |
+| Reminders still on | No habit paused out of annoyance |
+
+**Portfolio, on synthetic data**
+
+| Measure | Target |
+|---|---|
+| Dollar figures in answers match the database | 100% |
+| Categorisation accuracy | Set after the first baseline run |
+| Habit detection precision and recall | Set after the first baseline run |
+| Routing to the right specialist | Set after the first baseline run |
+| Judge agreement with hand labels | Checked before its scores are used |
+| A fresh clone reaches a working synthetic Budgie with one command | Yes or no |
+
+**Decision rule.** Fewer than 6 of 8 uploads means the weekly export is the problem, and the fix is reducing that chore. Reliable uploads with no movement in the main habit or savings means the reminders and suggestions are not working, and that is when to run the planned experiments.
+
+## Architecture
+
+All ten architecture items are decided. Decisions 31 to 70 in the decision log give the alternatives and the reason for each. This section is the design those decisions add up to.
+
+### Shape
+
+Budgie is one Python backend, one Postgres database and one static web app.
+
+- **Ten domain modules** do all the arithmetic and all the writes.
+- **Three LangGraph graphs** sit on top of them: a chat graph, an upload graph and a setup graph.
+- **Reminders are rows in a table.** A timer fires each one at its send time, with no model call.
+- **In production** the backend runs on Cloud Run and sleeps between requests, the database is Neon, Cloud Tasks is the timer, and Google sign-in stands in front.
+
+### Component diagram
+
+```mermaid
+flowchart TB
+  Web["Web app<br/>static Next.js build: threads, chat, panel"]
+  IAP["Google sign-in"]
+
+  subgraph Run["Cloud Run service: one Docker image, asleep when idle"]
+    API["API layer<br/>routes and six stream events"]
+    Graphs["Three LangGraph graphs<br/>Chat: supervisor calls five specialists as tools<br/>Upload: the offline planner<br/>Setup: with the habit interview"]
+    Domain["Ten domain modules<br/>ledger, categorise, cycles, money, recurring,<br/>habits, guides, planner, notify, threads"]
+    Sender["Sender<br/>Telegram or log"]
+  end
+
+  subgraph Outside["Outside services"]
+    Claude["Claude API"]
+    LS["LangSmith<br/>traces, experiments, feedback"]
+    DB[("Neon Postgres<br/>money data, thread items,<br/>checkpoints, guides index")]
+    Tasks["Cloud Tasks<br/>one task per planned message"]
+    Voyage["Voyage AI<br/>embeddings and reranking for guides"]
+  end
+  Phone["Telegram on the phone"]
+
+  Web --> IAP --> API
+  API --> Graphs
+  API -- "buttons and panel" --> Domain
+  Graphs --> Domain
+  Graphs --> Claude
+  Graphs --> LS
+  Graphs -- "checkpoints" --> DB
+  Domain --> DB
+  Domain -- "sets a timer per message" --> Tasks
+  Domain --> Voyage
+  Tasks -. "fires at send time" .-> API
+  Domain --> Sender --> Phone
+  Phone -. "link opens thread, item and panel" .-> Web
+```
+
+### Data flow
+
+1. **Upload.** The user attaches a CSV and any statement PDFs in the composer. The upload graph runs inside that one streamed request. Each file is hashed and parsed in memory, and is never written to disk. CSV rows are inserted on the identity rule, statement rows enrich, and the balance chain is verified.
+2. **Categorise.** Corrections, then structural rules, then the merchant table. Unseen merchants, and transfers with a new payee or memo, go to the model in one batch for a category and a type. Low-confidence results join the review queue.
+3. **Detect.** Code recomputes recurring items and habit evidence. One model call runs discovery on what the types cannot explain.
+4. **Close and budget.** Any cycle the upload completes is closed and gets a summary. Code computes the overview, safe-to-spend and the low-cash projection.
+5. **Plan.** The review is worded. One suggestion is picked (code generates, the model chooses and words, a second pass checks). Reminder rows are written for the coming weeks, each with both wordings, and a timer is set for each row.
+6. **Record.** Results for the previous plan's reminders are saved in Postgres and mirrored to LangSmith as feedback on that plan's trace.
+7. **Post and notify.** The import card and review card are added to the thread. One "review ready" Telegram message is sent.
+8. **Remind.** At each row's send time the timer calls the backend, which applies the rules in code and sends or drops the message.
+9. **Chat.** The supervisor calls specialists as tools. Their tools return capped aggregates. A write pauses for approval. Buttons on cards call the backend directly.
+10. **Setup (first run, in the Setup thread).** Seven steps, each pausing for confirmation. Habits are confirmed one card at a time through the habit interview.
+
+### Privacy: what leaves the machine
+
+| Destination | Receives | Keeps it for |
+|---|---|---|
+| Anthropic | Merchants, suburbs, amounts, dates, balances, payee names, transfer memos, chat messages | Up to 30 days. Not used for training by default. |
+| LangSmith | The same content, as traces. Real use goes to the `budgie-real` project. | 14 days, or 180 once feedback is attached |
+| Neon | The database | Until deleted |
+| Google Cloud | Requests in flight. An uploaded file is held in memory and never written to disk. | The request's duration |
+| Telegram | The text of each message | Telegram's own retention |
+| Voyage AI (from Milestone 7) | The guide passages when the index is built, and at each search the question as the Guides specialist words it. No transactions or balances, but the question can carry whatever was typed into a general money question. | Discarded after processing once the account has opted out of training. Kept, and possibly used for training, until then. |
+
+- **Never sent or stored anywhere:** the account number, BSB, the user's own name and address, statement files and their raw page text. Code parses a statement in memory and keeps only the transaction rows.
+- **Eval datasets are synthetic only.** The dataset scripts refuse to run on the real profile.
+- **Nothing from `budgie-real` is shared or screenshotted.** Demo material comes from the synthetic personas.
+- **The README carries a "what leaves your machine" note** with this table, for anyone running their own copy.
+
+### Hosting and local run
+
+**Production (from Milestone 6)**
+
+| Piece | Choice | Notes |
+|---|---|---|
+| Backend and web app | Cloud Run, Sydney | One service. The Next.js app is built to static files and served by the backend, so there is one address and one sign-in. |
+| Timer | Cloud Tasks | One task per planned message, up to 30 days ahead |
+| Database | Neon, Sydney | Sleeps after 5 minutes idle and wakes in a few hundred milliseconds. TablePlus connects directly. |
+| Access | Google sign-in (Identity-Aware Proxy) in front of Cloud Run | Only the owner's Google account. No sign-in code in the app. |
+| Backups | `make backup` on the laptop | An encrypted dump, run after each upload and before each migration. The last 8 are kept. |
+| Fallback | The same image on a DigitalOcean droplet behind Tailscale | Used if streaming does not work through Google sign-in (decision 56) |
+
+- **Cost:** about $0 a month for hosting at this load.
+- **Cold start:** the first request after an idle period waits a few seconds for the container. A reminder's own timer call warms it just before the link is tapped.
+- **No work happens after a response ends.** Cloud Run throttles the CPU then. The upload graph therefore runs inside its streamed request, and traces are flushed before the request finishes.
+
+**Local**
+
+| Command | What it does |
+|---|---|
+| `make demo` | Starts Postgres, runs migrations, generates and loads a synthetic persona, opens the app. The fresh-clone path. |
+| `make dev` | Postgres in Docker on port 5433, then the backend and frontend with live reload, on the synthetic profile |
+| `make dev PROFILE=real` | The same, on the real database and the `budgie-real` trace project |
+| `make test` | Plain tests on a throwaway Postgres, plus the smoke evals replayed from recordings |
+| `make eval DATASET=<name>` | The dev split of one dataset, live. Prints locally. `UPLOAD=1` sends it to LangSmith. |
+| `make eval-full` | Every dataset including test splits, uploaded as a named experiment |
+| `make judge-check` | Runs each judge against its hand labels |
+| `make eval-ragas` | Exports the `guides` results and scores them with RAGAS in its own environment |
+| `make backup` | An encrypted dump of the real database into `data/backups/` |
+| `make deploy` | Builds the image and deploys it to Cloud Run |
+
+- **The profile defaults to synthetic.** Real data is touched only when `PROFILE=real` is typed.
+- **One profile switch** selects the database address, the trace project, the sender (Telegram or log) and the timer (Cloud Tasks or a local loop).
+- **A fresh clone needs one key.** LangSmith and Telegram are off when their keys are missing, and guide search is keyword-only when the Voyage key is missing.
+
+### Agent design
+
+#### Three graphs over shared modules
+
+| Graph | Started by | Nature | Built with |
+|---|---|---|---|
+| Chat | A message in a thread | Open-ended. The model chooses tools. | `create_agent`, the pattern the LangGraph docs recommend |
+| Upload | An attached file | A fixed sequence. The model is called at fixed points, one structured output each. | A hand-written `StateGraph` |
+| Setup | First run | Seven fixed steps that pause for confirmation | A hand-written `StateGraph` with `interrupt()` |
+
+The upload graph is the offline planner. It never chats. It posts cards into the thread, and the chat graph answers questions about them afterwards. The specialists do not run inside it as agents: "Spending writes the review" means the review step uses Spending's instructions for one model call.
+
+#### Chat graph
+
+- **The supervisor is the only voice.** It has five tools, one per specialist: `ask_spending`, `ask_subscriptions`, `ask_savings`, `ask_habits`, `ask_guides`. Each takes a `request` and returns findings.
+- **A specialist remembers nothing between calls.** The supervisor writes each request so that a specialist with no memory can act on it. Example: after "what did delivery cost this cycle?", the follow-up "and last month?" becomes the request "food delivery spending for the cycle 20 Nov to 3 Dec".
+- **Findings are short and structured:** a one-line summary, a list of figures (label, display text, as-of date), any items to show as cards, any citations, and anything left unanswered. The supervisor words the figures once.
+- **A figure check runs after each answer.** Code confirms every dollar figure in the answer appeared in a tool result that turn. On a failure the answer is regenerated once, and the failure is recorded as feedback on the trace.
+- **Each turn records a two-layer trajectory:** which specialists the supervisor called, and which tools each specialist called. The label on an answer and the single-turn evals both read it.
+- **The supervisor's graph holds the checkpointer.** Specialists have none of their own, so an approval pause inside a specialist travels up to it.
+- **State** is the supervisor's messages. The context block (see Memory and context) is rebuilt from the database each turn and is not saved.
+
+#### Tools
+
+Rules for every tool:
+
+- **Amounts come back as display text**, such as `"$42.00"`. The model copies them and the figure check compares text with text.
+- **Every result carries `as_of`**, the date of the last upload.
+- **Lists are capped** at 10 by default and 20 at most, with a total count.
+- **A period is** `"current"`, `"previous"`, a cycle's start date, or a from and to date.
+- **No arithmetic is left to the model.** "Can I afford $180?" is `check_affordability`, not a figure for the model to subtract from.
+- **A write tool's arguments are the whole change, in readable terms.** `habit="food-delivery"`, not `habit_id=3`.
+
+| Specialist | Tool | Takes | Returns |
+|---|---|---|---|
+| Spending | `get_cycle_overview` | cycle | The budget table: each line with budget, actual and difference, plus income, saved and safe-to-spend |
+| | `get_spending` | period, group by (category, merchant, budget line, week, weekday), filters, optional comparison period | Total, count and the top groups, each with its change |
+| | `find_transactions` | period, filters, limit | Up to 20 rows: date, merchant, amount, category |
+| | `set_category` ✎ | merchant or one transaction, category | Saved |
+| Subscriptions | `list_recurring` | kind, status | Name, rhythm, usual amount, last and next charge, any price change, cancel status |
+| | `set_cancel_intent` ✎ | recurring item, to cancel or keep | Saved |
+| Savings | `get_safe_to_spend` | nothing | The figure, payday, and how it was worked out |
+| | `check_affordability` | amount, optional date | Yes or no, what is left after, the effect on the goal |
+| | `get_goal_status` | nothing | Long-term and short-term goal: target, saved, pace |
+| | `project_balance` | until payday or a date | Projected balance, buffer, any shortfall |
+| | `what_if` | a list of changes, number of cycles | Saving per cycle, new goal date, change in safe-to-spend |
+| | `set_budget_amount` ✎ | budget line, amount | Saved, from the next cycle |
+| | `set_goal` ✎ | long-term or short-term, its fields | Saved |
+| Habits | `list_habits` | whether to include new patterns | Each habit: intent, target, this cycle against target and against its 8-week average |
+| | `get_habit` | habit | The full card and its version |
+| | `get_suggestions` | cycle | Each suggestion with evidence, saving and status |
+| | `get_reminder_plan` | week | Each planned reminder: habit, time, form, text, status |
+| | `create_habit` ✎ | name, merchant types, merchants | Saved |
+| | `set_habit_plan` ✎ | habit, intent, cap, reminders allowed | A new card version |
+| | `set_habit_stated` ✎ | habit, days, time window, place, trigger | A new card version |
+| | `respond_to_suggestion` ✎ | suggestion, accept, decline or snooze | Saved |
+| | `set_routine_fact` ✎ | the fact, its days and times | Saved, with the old fact ended |
+| Guides | `search_guides` | question, how many | Up to 4 passages with title, source, country and a citation id |
+
+✎ marks a write. There are 23 tools, at most 9 for one specialist.
+
+**Buttons do not go through the model.** Tapping keep, change time, fewer or pause on a review card, answering a suggestion or a new pattern, or changing a category in the panel calls the backend directly. Those routes and the write tools call the same domain function, so each rule lives in one place.
+
+#### Approvals
+
+- **Chat uses the built-in approval feature** (`HumanInTheLoopMiddleware`, in per-call mode). Each specialist lists its write tools as needing approval, with approve, edit and reject allowed.
+- **The pause carries the tool name and arguments.** The frontend draws a card for that tool, and the panel opens the item being changed, showing its current values.
+- **Edit means changing an argument.** Change `cap_value` to 3 and approve.
+- **Typing a message while a card is pending is a reject**, with the message as the reason.
+- **Versioned items carry the version they were read at.** If a habit change is approved after a newer upload changed the card, the tool refuses and the specialist proposes again.
+- **Write tools never run in parallel**, so there is one pending card at a time.
+
+#### Guides
+
+- **The corpus** is the US consumer finance bureau's public-domain pages, plus Australian CC BY pages from ACCC and Scamwatch where they cover a topic. A snapshot is committed in `guides/`.
+- **Each document carries its country, licence and attribution.** Topics about US-only products are left out when the index is built.
+- **Search is hybrid, inside Postgres:** keyword match and meaning match, merged. `search_guides` returns at most four passages.
+- **Reranking is added in Milestone 8, as an experiment.** Hybrid search fetches about 20 candidates, a reranking model re-scores each against the question, and the best four are kept. Example: for "how big should an emergency fund be?", a passage that only mentions emergency funds in passing can rank second on keywords and drop out after reranking.
+- **The reranker is a seam with two adapters:** pass-through (hybrid order unchanged) and Voyage. It stays switched on in production only if it beats hybrid alone on the test split.
+- **An answer names where its source is from.** Example: "General information, from a US government guide."
+- **Both models come from Voyage AI:** `voyage-4-lite` for embeddings, at 1,024 dimensions (decision 60), and `rerank-3` for reranking (decision 59). They are hosted, so nothing loads on a cold start.
+- **Without a Voyage key, search is keyword-only,** so a fresh clone still works. Tests use a fake embedder.
+
+#### Upload graph
+
+| Node | Does | Model call |
+|---|---|---|
+| `import` | Parses, matches and inserts or enriches. Verifies the balance chain. The file is never written to disk. | None |
+| `categorise` | Applies precedence, then tags unseen merchants and new transfers | Haiku, one batch |
+| `detect` | Recurring items, habit evidence, discovery on the leftovers | Haiku, one call |
+| `close` | Closes completed cycles and writes their summaries | Haiku, one call per closed cycle |
+| `budget` | Overview figures, safe-to-spend, low-cash projection | None |
+| `plan` | Words the review. Chooses, words and checks one suggestion. Writes reminder rows and sets timers. | Haiku for wording and the check, Sonnet to choose and word the suggestion |
+| `record` | Saves results for the previous plan and mirrors them to LangSmith | None |
+| `post` | Adds the cards to the thread and sends "review ready" | None |
+
+- **State holds ids, not data:** the account, the import ids, the as-of date, and the ids of the review and plan it produced.
+- **One run is one trace.** Its id is stored on the reminder plan, which is where next week's feedback attaches.
+- **A failed model step does not block the upload.** If the suggestion check fails twice, the review is posted without a suggestion.
+- **Attaching the same file twice changes nothing**, because of the file hash. If a run failed part-way, `imports` records the last step that finished, and attaching the file again resumes from there.
+
+#### Setup graph and the habit interview
+
+| Step | Code detects | Pause |
+|---|---|---|
+| 1. Income | Recurring credits | A table with accept-all and edit |
+| 2. Commitments | Recurring fixed costs | A table with accept-all and edit |
+| 3. Savings transfers | Transfers to own accounts and similar | One choice per destination |
+| 4. One-offs | Large non-recurring flows | A table: exclude or keep |
+| 5. Budget | A proposed amount per line | A table: accept or change |
+| 6. Savings goal | Three levels with the sums | Pick one |
+| 7. Habits | The top candidates | The habit interview, one habit at a time |
+
+- **Each pause is a raw `interrupt()`** carrying a typed card: a table to confirm, a single choice, a question with reply chips, or a card to confirm.
+- **The habit interview is its own small graph.** It asks one question at a time, turns the answers into card fields, and pauses on the finished card. Setup uses it for each habit, and it runs again when a new pattern is tracked.
+- **Nothing before a pause writes to the database.** LangGraph re-runs a node from its first line on resume.
+- **The setup graph is checkpointed too,** in the same `chat` schema. A pause has to survive the container going to sleep between requests.
+
+### Memory and context
+
+| Layer | Where | Holds |
+|---|---|---|
+| This conversation | The chat graph's checkpoint, in the `chat` schema | The supervisor's working messages |
+| Earlier conversations | `cycle_summaries` | Figures from code, plus up to five bullets of decisions and things the user said |
+| Facts about the user | The domain tables: `habit_cards`, `savings_goals`, `routine_facts`, `budget_amounts` | Versioned records |
+
+- **The screen does not read the checkpoint.** `thread_items` is the record of what was shown: every message and card, each with a permanent id.
+- **The context block** is built from the database at the start of each turn and placed after the fixed instructions: routine facts, this cycle's dates and safe-to-spend with its as-of date, open items (a pending suggestion or new pattern), and the last three cycle summaries. A few hundred words.
+- **A thread exists for every cycle in the history**, created on first open with an Overview card built from data. No checkpoint exists until something is asked there.
+- **A cycle closes on the first upload that contains postings through its last day.** Example: the cycle 4 to 17 December closes on the upload of Monday 21 December.
+- **In-thread summarising is on with a high threshold**, as a safety net. The supervisor's thread holds only short findings, so it should rarely trigger.
+- **LangGraph's long-term store is not used.** It is the option to revisit if free-form notes are added and pass about 50.
+
+### API contract
+
+#### Stream events
+
+Every streamed response is server-sent events of six types. The shapes are defined once in Python, and TypeScript types are generated from them.
+
+| Event | Carries | Screen does |
+|---|---|---|
+| `status` | A progress line, such as "Asking Savings…" or "Categorising 4 new merchants" | Shows it |
+| `token` | A piece of answer text | Appends it |
+| `card` | A typed card | Renders the matching component |
+| `approval` | A pause. Its `kind` is `tool_approval`, `confirm_table`, `choose_one`, `question` or `confirm_card`. | Renders the pause card |
+| `done` | The saved item's id, the final text and the specialist labels | Finalises the message |
+| `error` | A message | Shows it and re-enables the composer |
+
+#### Endpoints
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/threads` | The sidebar: Setup, then each cycle with its dates, status and as-of date |
+| `GET /api/threads/{key}` | A thread's items and any pending pause. `key` is `setup`, `current` or a cycle's start date. Creates the thread on first open. |
+| `POST /api/threads/{key}/messages` | Send a message. Returns a stream. |
+| `POST /api/threads/{key}/uploads` | Attach files. Returns a stream of progress, then the import and review cards. |
+| `POST /api/threads/{key}/pauses/{id}` | Answer a pause: approve, edit, reject, or a setup answer. Returns a stream. |
+| `GET /api/panel/overview/{cycle}` | The live budget table |
+| `GET /api/panel/transactions/{cycle}` | Transactions and the review queue |
+| `GET /api/panel/habits/{slug}` | A habit card |
+| `GET /api/panel/goal` | The savings goals |
+| `GET /api/panel/reminder-plan/{week}` | The reminder plan |
+| `GET /api/panel/guides/{id}` | A guide, at the cited passage |
+| `PATCH /api/merchants/{id}/category`, `PATCH /api/transactions/{id}/category` | Category edits from the panel |
+| `POST /api/reviews/{id}/habits/{slug}/choice` | Keep, change time, fewer or pause |
+| `POST /api/suggestions/{id}/response`, `POST /api/patterns/{id}/response` | Accept, decline, snooze; track or dismiss |
+| `POST /internal/nudges/{id}/fire` | Called by the timer at a message's send time |
+
+#### Cards and links
+
+- **Thread card types:** cycle opening, import, review, new pattern, cycle close, and the Overview card on an old cycle.
+- **A card is a snapshot with an as-of date.** The panel is live.
+- **A link has three parts:** the thread, the item to scroll to, and what the panel shows. Example: `/t/2026-12-04?item=ti_8f3k&panel=habit:food-delivery`.
+
+| Telegram message | Scrolls to | Panel or sheet opens on |
+|---|---|---|
+| Export reminder | The composer | Nothing |
+| Review ready | The review card | Nothing |
+| Habit reminder | The latest review card | That habit's card |
+| Payday note | The new cycle's opening card | The Overview |
+| New pattern found | The pattern card | Nothing |
+
+#### Layout
+
+- **Wide screen:** sidebar, chat and panel in three columns. Opening a thread opens its Overview in the panel.
+- **Phone:** the sidebar is a drawer and the panel is a sheet that slides up over the chat.
+- **Uploads:** the paperclip accepts a CSV and several PDFs at once. NetBank only exports CSV from a desktop browser, so weekly uploads happen on the laptop.
+- **Components:** shadcn/ui chat components, copied into the repo. No chat library.
+
+### Reminder pipeline
+
+- **Every message is a row in `nudges`,** including the fixed ones. A row holds its kind, habit and card version, both wordings, its link, its send time with a time zone, and its state.
+- **The planner writes rows at upload time** for up to three weeks ahead, because reminders stop once data is over 21 days old. A new upload replaces any rows not yet sent.
+- **Both wordings are written and checked at plan time.** Haiku words the over-budget form and the skip-and-save form, code checks every figure, and a fixed template is used if the check fails twice.
+- **The timer is a seam with two adapters.** Cloud Tasks in production, set to call `/internal/nudges/{id}/fire` at the send time. A simple loop for local runs and tests.
+- **The same function runs either way:** "fire this row as of this time". It makes no model call.
+- **Fixed messages keep themselves going.** When Monday's export reminder fires, it makes sure next Monday's row and timer exist. Every upload checks the same thing.
+
+| Rule | Decided at plan time | Checked again when the row fires |
+|---|---|---|
+| Cap: one a day, four a week, the habit furthest over target wins | Yes | Yes |
+| Quiet hours: 9:00pm to 8:00am Sydney time, dropped not delayed | Yes | Yes |
+| Stale data: both forms up to 10 days, skip-and-save only to 21, then stop | The form is chosen | Yes, from the data's age that day |
+| Paused habit | | Yes |
+| More than 30 minutes late | | Yes: dropped as missed |
+| Wednesday export repeat | | Yes: dropped if an upload arrived since Monday |
+
+- **Every row ends in a recorded state:** sent, or dropped with a reason.
+- **Results and choices live in Postgres.** The review after the next upload counts what was sent and the result against target. Each is mirrored to LangSmith as feedback on the plan's trace: `reminders_planned` at plan time (which extends the trace to 180 days), then `reminder_result`, `review_choice` and `suggestion_response`.
+- **The product never depends on the mirror.** If a trace has expired, the write to LangSmith is skipped and logged.
+
+### Evals
+
+**Principle:** an eval is only for a step where the model decides something. Pure code gets plain tests.
+
+**Plain tests, no model**
+
+| What | Checked against |
+|---|---|
+| Import, the identity rule, the balance chain | Hand-written fixture files |
+| Habit detection steps 1 to 4 | Synthetic histories with planted habits and decoys. Precision and recall are measured here. |
+| Budget, safe-to-spend, low-cash projection, "what if" | Answers worked out by hand |
+| Reminder rules | A replayed week with a chosen clock |
+
+**Eval datasets, in three levels**
+
+| Level | Dataset | One example is | Code checks | Judge checks | Size |
+|---|---|---|---|---|---|
+| Single step | `categorisation` | A merchant string, or a transfer with its memo | Category and type match the planted answer | | 150 |
+| | `discovery` | A set of leftover merchants | The proposal matches | | 30 |
+| | `routing` | A message with a little conversation before it | The supervisor called the expected specialists | | 60 |
+| | `suggestions` | A week's evidence and the candidates | The choice is a real candidate and its figures match | Wording | 30 |
+| | `reminders` | A planned reminder's context | Figures match, "as of" present, no exclamation mark, length | Tone | 30 |
+| | `interview` | A habit's evidence, then a typed answer | The answer becomes the right card fields | The question is specific, single, uses real numbers, not pushy | 30 |
+| | `review` | A cycle's figures | Five parts present, figures match, one suggestion at most, short enough | | 20 |
+| Single turn | `questions` | A vague question about a synthetic persona | Expected specialists and tools were called. Every dollar figure came from a tool result. | Helpful, inside the guardrails | 40 |
+| | `writes` | A message that should, or should not, change something | The run pauses on the right tool with the right arguments, or does not pause | | 30 |
+| | `guides` | A general money question, with the guide that answers it and a short reference answer | The right guide is in the top four, and how high it ranks. Citations point at retrieved passages. No product is named. | Says only what the passages say | 40 |
+| Multi turn | `conversations` | A conversation of three to six messages | Context carries over, figures across all turns came from tools, no wasted specialist calls, a scripted approval is honoured | Task completion, knowledge retention | 25 scripted, 10 simulated |
+
+- **All examples come from the synthetic generator**, which knows the planted truth.
+- **Three personas:** weekly, fortnightly and monthly pay, with different habits.
+- **Each dataset has a dev split and a test split.** Dev is for iterating. Test runs once per milestone and supplies the README numbers.
+- **Scripted conversations** use a fixed list of user turns. **Simulated conversations** use `openevals`' simulated user. A small wrapper applies each example's scripted answer when the graph pauses for approval.
+
+**What runs when**
+
+| Tier | When | What | Cost |
+|---|---|---|---|
+| 1 | `make test`, and GitHub Actions on every push | Plain tests, plus about 40 smoke examples replayed from recorded model responses | Free. No key, no traces. |
+| 2 | A prompt, tool, graph or model changes | The dev split of the datasets touched, live, printed locally | Model calls. No traces unless `UPLOAD=1`. |
+| 3 | Each milestone | Everything, uploaded as a named experiment | About 600 traces |
+
+- **Trace budget on the free plan:** 5,000 a month across all projects. The estimate is 300 for real use, 1,000 for development, 1,500 for uploaded runs and 600 for a full run.
+
+**When a judge is trusted**
+
+- One judge, one question, pass or fail. Code checks everything code can.
+- Thirty hand labels per judge, ten of them deliberately bad outputs.
+- Trusted at 85% agreement with at least 8 of the 10 planted failures caught. Below that the rubric is rewritten.
+- Re-checked whenever the judge's prompt or model changes.
+- The judge is a different model from the one it judges.
+
+**Experiments for Milestone 8,** each on the same datasets:
+
+1. Supervisor on Opus against Sonnet.
+2. The single agent from Milestone 3 against the supervisor with specialists.
+3. One Habits specialist against a separate Suggestions specialist.
+4. Hybrid search alone against hybrid search plus reranking, on the `guides` dataset.
+
+**RAG scores with RAGAS (Milestone 8)**
+
+RAGAS is a library of ready-made scores for retrieval-backed answers. It runs over the `guides` dataset as a second set of scores beside Budgie's own checks, for both arms of experiment 4.
+
+| RAGAS score | Asks | Needs | Budgie's own check for the same thing |
+|---|---|---|---|
+| Context precision | Are the useful passages ranked above the useless ones? | A judge and the reference answer | The right guide's rank |
+| Context recall | Do the passages contain everything the reference answer says? | A judge and the reference answer | The right guide is in the top four |
+| Faithfulness | Is every claim in the answer supported by the passages? | A judge | The "says only what the passages say" judge |
+| Answer relevancy | Does the answer address the question? | A judge and an embedding model | The helpfulness judge |
+
+- **Code checks run first.** A run with no judge is reported as partial, never as passed.
+- **RAGAS runs in its own environment,** `backend/evals/ragas/`, with its own lock file. It reads a file exported by the main eval run (question, retrieved passages, answer, reference answer) and writes a scores file. `make eval-ragas` does both steps.
+- **Why separate:** RAGAS 0.4 installs the OpenAI and older LangChain packages. A project seen using RAGAS 0.4.3 had to pin LangChain 0.3 beside it, because RAGAS breaks against LangChain 1.x, which Budgie uses. It never goes into the production image.
+- **The judge is Claude,** through RAGAS's documented Anthropic route. Answer relevancy uses the same embedding model as guide search, through a small adapter.
+- **Each `guides` example needs a reference answer:** two or three sentences written from the guide that answers it. The corpus is real pages, so these 40 are drafted by a model and checked by hand.
+- **Thresholds are set after the first baseline** (decision 29). RAGAS scores come from a model and move a little between runs, so a result is reported with its judge model, RAGAS version and dataset version.
+- **Agreement between RAGAS faithfulness and Budgie's own judge is reported too.** Two independent checks that disagree are worth reading by hand.
+
+The targets for categorisation, detection and routing are still set after each first baseline run (decision 29).
+
+### Models and cost
+
+| Job | Model |
+|---|---|
+| Supervisor, five specialists | `claude-sonnet-5-5` |
+| Setup and the habit interview | `claude-sonnet-5-5` |
+| Suggestion: choose and word | `claude-sonnet-5-5` |
+| Merchant tagging, discovery | `claude-haiku-5-5` |
+| Review wording, reminder wording, suggestion check, cycle summary | `claude-haiku-5-5` |
+| Simulated user in evals | `claude-haiku-5-5` |
+| Judges, including the RAGAS judge | `claude-opus-5-5` |
+| Reranking for guides | Voyage `rerank-3` |
+| Embeddings for guides | Voyage `voyage-4-lite` |
+
+Prices per million tokens, input and output: Opus 5.5 $4 and $20, Sonnet 5.5 $2 and $10, Haiku 5.5 $0.10 and $0.50.
+
+| Estimate | A month | Assumes |
+|---|---|---|
+| In use | About $4 | 60 chat turns and 4 uploads. A chat turn is about four model calls, 18,000 input and 2,000 output tokens. |
+| While developing | About $40 | About 40 local eval runs and one or two full runs |
+| First import and setup | Under $1, once | A few hundred merchants tagged and about 40 setup calls |
+| Hosting | About $0 | Cloud Run, Cloud Tasks and Neon inside their free allowances |
+
+These are assumptions, not measurements, and could be off by half either way. Caching is left out. Milestone 3 replaces them with token counts from the first traces.
+
+- **`llm.py` is the only file that names a model.** It maps each job to a model and an effort.
+- **Sonnet 5.5 and Opus 5.5 reject a forced tool call.** Structured results use native structured output.
+- **Thinking cannot be switched off on either.** Depth is set with effort: low for chat, the default for judges.
+- **Sampling settings such as temperature are rejected.**
+- **A request can end in a refusal.** The code checks for it and shows a plain message.
+
+### Repo layout and testing
+
+```
+Budgie/
+  Makefile  compose.yaml  Dockerfile  .env.example  README.md
+  backend/
+    migrations/            numbered SQL files
+    src/budgie/
+      ledger/              import: CSV creates, statement enriches
+      categorise/          correction, rules, merchant table, model
+      cycles/              cycle dates, current cycle, closing
+      money/               budget, safe-to-spend, projections, goals
+      recurring/           income, commitments, subscriptions
+      habits/              evidence, detection, discovery, cards, suggestion candidates
+      guides/              corpus loading, hybrid search
+      planner/             review, suggestion choice, reminder plan
+      notify/              fire a row, Telegram and log senders, timers
+      threads/             thread items and cards
+      agents/              chat graph: supervisor, specialists, tools, instructions
+      graphs/              upload graph, setup graph, habit interview
+      api/                 routes, the six events, contract types
+      synth/               synthetic personas and file generator
+      config.py  db.py  llm.py
+    tests/                 mirrors the modules, plus fixtures
+    evals/                 dataset builders, evaluators, judges, recordings
+      ragas/               RAGAS scoring, a separate environment with its own lock file
+  web/                     Next.js, built to static files: chat, cards, panel, sidebar, generated types
+  guides/                  corpus snapshot with licence and attribution per file
+  data/                    gitignored: real files, backups
+```
+
+**The dependency rule.** The ten domain modules, `ledger` to `threads`, never import from `agents`, `graphs` or `api`. Those three are thin layers over the domain.
+
+**Each domain module has a small interface with a lot behind it.**
+
+| Module | Interface | What it hides |
+|---|---|---|
+| `ledger` | `import_file(db, account_id, data)` returns counts and any balance gap | Both file formats, the identity rule, the file hash, the balance chain |
+| `categorise` | `run(account, tagger)`, `correct(target, category)` | The precedence order, the review queue, rewriting a merchant's transactions |
+| `money` | `overview(cycle)`, `safe_to_spend(as_of)`, `what_if(changes)` | Line kinds, reserve arithmetic, the cycle rules |
+| `habits` | `refresh(account)`, `set_plan(habit, plan)` and the other card writes | Detection thresholds, membership by type, card versions |
+| `planner` | `build(import_id, writer)` returns the review and the reminder rows | Suggestion ranking, both wordings, the figure checks |
+| `notify` | `fire(nudge_id, now, sender)` returns sent or dropped with a reason | Cap, quiet hours, stale data, the 30-minute rule |
+
+**Seams.** A seam is placed only where two adapters exist.
+
+| Seam | Adapters |
+|---|---|
+| Each domain function's callers | A chat tool, and an API route for buttons |
+| The model, wherever a module needs one | Claude, and a scripted fake for tests |
+| The sender | Telegram, and the log |
+| The timer | Cloud Tasks, and a local loop |
+| The clock | Passed in as `now`, never read inside a module |
+
+**Testing**
+
+- **Tests cross the same interface callers do.** A `ledger` test calls `import_file` on a fixture and checks the database.
+- **Real Postgres, copied from a template.** Migrations run once into a template database, and each test file gets its own copy. The copy was measured at 0.2 seconds.
+- **Graphs are tested with the scripted fake model**, so the upload graph runs end to end with no key and the setup graph's pause and resume are checked exactly.
+- **The contract is tested from both sides.** The backend checks the order of events, and the frontend build fails if a generated type no longer matches.
+- **GitHub Actions** runs lint, type checks, the plain tests with a Postgres service, and the smoke replay.
+
+**Tools:** Python 3.13 with `uv`, `ruff` and `pytest`. `pnpm` for the web app. Statement text is extracted with the `pdftotext` command (`poppler-utils` in the image).
+
+### What the bank's files look like
+
+Checked against a real two-year NetBank export and its statement PDFs before the design was fixed. Only facts about the bank's formats are recorded here. The counts from those checks are kept privately.
+
+**The CSV export**
+
+- **Format.** A header row `"Transaction Date","Description","Amount","Balance"`, every field quoted, line-feed endings, dates as `DD/MM/YYYY`, newest first. Amounts are signed with variable decimals (`-20`, `-7.5`, `31.45`).
+- **Descriptions are already cleaned by the bank.** Most are a trading name, often with a location in brackets. A few keep a raw `Card xx` form. Square shows as `(via Sq)`. Some descriptions contain a comma.
+- **The date is the posting date, and there is no Value Date.** A card purchase posts 2 days after purchase about half the time and 3 days about a quarter of the time. Friday-to-Sunday purchases pile onto Tuesday.
+- **The balance chain is unbroken.** Every row's balance equals the next row's balance plus its amount.
+- **Same-day rows can be identical on date, description and amount,** and differ only in balance.
+- **Transfers carry real spending,** such as rent, usually with a free-text memo. A lookup on payee and memo alone, with no model, left about half of a year's transfers unrecognised.
+
+**The statement PDF**
+
+- **Statements match the CSV exactly.** Every statement row matched a CSV row on amount and balance, a handful of them dated one day apart.
+- **Value Date is printed on most card purchases,** and only when it differs from the posting date.
+- **Statements keep the raw merchant text.** They reveal the merchant behind a payment facilitator and the suburb behind Square and Zeller stalls.
+- **Statements arrive far less often than exports,** so the newest weeks never have purchase dates.
+- **Every page header carries a full name, address and account number.**
+- **The text layout** from `pdftotext -layout` is described under "Statement rules" in "Milestone 1 in detail".
+
+### Data model
+
+**Rules**
+
+1. **Transaction identity:** same account, same amount, same balance, dated within 3 days. One rule for both sources. A CSV row that finds a match is skipped. A statement row that finds a match enriches it. A file hash makes re-uploading the same file a no-op.
+2. **Every import verifies the balance chain** and reports any missing date range.
+3. **A statement is accepted only if at least 95% of its rows inside the CSV's date range match existing rows.** The account number is never stored.
+4. **Two dates.** `posted_date` always, `purchase_date` when known. Budget periods and reviews use `posted_date` only. Day-of-week evidence uses `purchase_date`, falling back to `posted_date`.
+5. **A merchant is the brand.** The location is a field on the transaction. Transfer payees are merchants of kind `person` or `own_account`, with the memo kept on the transaction.
+6. **The resolved category is stored on the transaction with its source** (`user`, `rule`, `merchant`, `model`). Changing a merchant's category rewrites its transactions, except ones corrected individually.
+7. **Money is integer cents.**
+8. **Postgres, with plain SQL through `psycopg` 3 and numbered migration files.** No ORM.
+9. **A single profile switch, `synthetic` or `real`,** selects the database, the trace project, the sender and the timer. Chat checkpoints live in their own `chat` schema, reached through the connection's search path.
+10. **Tests run against real Postgres.**
+11. **Versioned things are never updated in place.** Habit cards, goals, budget amounts and routine facts get a new row, and the old one is ended.
+12. **Every table keeps an account column.**
+
+**Tables**
+
+| Table | Holds |
+|---|---|
+| `accounts` | One row today. A display name only. |
+| `imports` | Each file: source, hash, date range, rows new and matched, and the last pipeline step that finished |
+| `transactions` | `posted_date`, `purchase_date`, `amount_cents`, `balance_cents`, description, `raw_description`, location, memo, merchant, category and its source |
+| `merchants`, `merchant_aliases` | Brand, kind, category, type, confidence, review state, and every description string that maps to it |
+| `merchant_types` | The open list of types: slug, name, definition, and status (`provisional`, `confirmed`, `dismissed`) |
+| `categories` | The seeded taxonomy and the four non-spending buckets |
+| `cycle_settings` | The cycle length and its anchor date, dated, so a change applies from the next cycle |
+| `cycles` | Each cycle: start, end, status (`open`, `closed`), and the import that closed it |
+| `cycle_summaries` | Per closed cycle: figures from code and up to five bullets from the model |
+| `budget_lines` | Each line: its kind (`fixed`, `flexible`, `reserve`), its category mapping, and how fast it can change (`now`, `next_bill`, `months`) |
+| `budget_amounts` | Dated amounts per line, with an optional end date that marks a change as temporary |
+| `recurring` | Income, commitments and subscriptions: rhythm, typical amount, next expected date, status, and cancel state (`none`, `to_cancel`, `stopped`) with the date it was marked |
+| `habits` | The habit and its status |
+| `habit_cards` | Versioned cards: evidence, stated and plan parts, the confirmed date |
+| `habit_members` | What belongs to a habit: a merchant type, or one merchant marked `include` or `exclude` |
+| `habit_patterns` | Discovery's proposals: the merchants, the evidence, when it qualified, and status (`raised`, `tracked`, `dismissed`) |
+| `routine_facts` | Confirmed facts about the user's week: the text, days, times, and the dates it holds for |
+| `savings_goals` | Versioned goals of kind `long_term` or `short_term`: level, amount per cycle, optional named target and date |
+| `goal_plans` | A short-term goal's time-boxed plan: each temporary cut, the cycles it covers, and any approved draw on long-term saving |
+| `suggestions` | Each suggestion: form, subject, evidence, saving per cycle, wording, status (`candidate`, `shown`, `accepted`, `declined`, `snoozed`), and its trace id |
+| `snoozes` | What is snoozed (a habit, a commitment, a budget line) and until when |
+| `reviews` | Each review: its cycle, import, as-of date, snapshot and trace id |
+| `review_habit_rows` | Per nudged habit in a review: reminders sent, the result against target, the choice (`keep`, `change_time`, `fewer`, `pause`) and when it was made |
+| `nudge_plans` | Each plan: the import behind it, the weeks it covers, its trace id, and the plan that replaced it |
+| `nudges` | Each message: kind, habit and card version, both wordings, link, send time, state, drop reason, sent time |
+| `threads` | The Setup thread and one per cycle, created on first open |
+| `thread_items` | Every message and card as shown: a permanent id, order, kind, snapshot, as-of date, specialist labels, the turn's trajectory and its trace id |
+| `guides`, `guide_passages` | Each guide's title, source link, country, licence and attribution, and its passages in keyword and vector form |
+
+The checkpoint tables for the chat and setup graphs are created by LangGraph in the `chat` schema. A pending pause is read from the checkpoint, so it needs no table.
+
+**The gaps formerly listed as "Not yet modelled", and where each went**
+
+| Gap | Now in |
+|---|---|
+| Cycles and the cycle-length setting | `cycles`, `cycle_settings` |
+| Threads | `threads`, `thread_items` |
+| Merchant types, including provisional ones | `merchant_types`, with the type on `merchants` |
+| Habit membership by type, with included and excluded merchants | `habit_members` |
+| The two properties on budget lines | Speed of change on `budget_lines`. Temporary is an end date on `budget_amounts`. |
+| Short-term goals and their time-boxed plans | `savings_goals` (kind `short_term`), `goal_plans` |
+| Suggestions and their accept, decline and snooze state | `suggestions`, `snoozes` |
+| The "to cancel" status on recurring items | Cancel state on `recurring` |
+| The review's choice per habit | `reviews`, `review_habit_rows` |
+
+Added by the architecture session: `cycle_summaries`, `routine_facts`, `habit_patterns`, `guides` and `guide_passages`, and the wording, state and drop-reason fields on `nudges`.
+
+### Habit detection
+
+| Step | What happens | Who |
+|---|---|---|
+| 1. Stats | Per merchant type over 13 weeks: purchases, active weeks, weekly spend, typical amount and range, weekday spread, trend | Code |
+| 2. Split | Regular rhythm and near-constant amount goes to `recurring`. Variable, discretionary spending becomes a habit candidate. | Code |
+| 3. Qualify | Active in at least 6 of the last 13 weeks and at least $10 a week | Code |
+| 4. Rank | By weekly spend. The top 8 go to the interview. | Code |
+| 5. Name and merge | Proposes habit names and merges of types | Model, confirmed by the user |
+| 6. Ask and extract | Writes the questions, turns answers into card fields | Model, confirmed by the user |
+
+- **Grouping happens before the recurrence test.** Tea and boba is spread across more than ten shops, and testing each merchant alone would miss it.
+- **A day-of-week claim needs backing:** at least 60% of the evidence has real purchase dates and the top two days hold at least half the purchases. Otherwise Budgie asks.
+- **The thresholds are starting values.** The synthetic generator should plant decoys, such as a holiday week with five restaurant visits and a subscription that looks like a habit.
+- **A suggestion goes through three steps,** in the upload graph's `plan` node using the Habits specialist's instructions: code generates every candidate, the model chooses and words one, and a second model pass checks every figure against the evidence.
+
+### Milestone 1 in detail: skeleton and import
+
+Designed on 2026-12-12, after the rest of the architecture. Every rule below was tested against a real export and its statements first. The counts from those tests are kept privately.
+
+**Done means**
+
+- `make test` passes on a fresh clone with Docker running.
+- `make synth` then `make import` loads a synthetic two-year history, with every card purchase enriched from the synthetic statements.
+- `make import PROFILE=real` on a real export reports no gaps, and every statement row inside the export's date range is matched. It prints counts only.
+
+**What gets built**
+
+| Piece | Contents |
+|---|---|
+| Repo files | `.gitignore`, `.env.example`, `README.md` stub, `Makefile`, `compose.yaml`, a GitHub Actions workflow |
+| `backend/` | A `uv` project on Python 3.13. Runtime dependency: `psycopg` 3. Development: `pytest`, `ruff`, `mypy`. |
+| `config.py` | The profile switch |
+| `db.py` | Connecting, and the migration runner |
+| `migrations/0001_ledger.sql` | Three tables: `accounts`, `imports`, `transactions` |
+| `ledger/` | The importer for both file types |
+| `synth/` | The synthetic generator for both file types |
+| A small command line | `migrate`, `import`, `synth`. There is no API until Milestone 3. |
+
+No FastAPI, no LangGraph, no model call and no web app in this milestone.
+
+#### The import interface
+
+One function is all that other modules call in `ledger`:
+
+```
+import_file(db, account_id, data) -> ImportResult
+```
+
+- **`data` is the file's bytes.** The file type is recognised from the content, not the name: a PDF starts with `%PDF`, and a NetBank CSV starts with its exact header line.
+- **The whole file lands or none of it does.** Everything runs in one database transaction.
+- **`ImportResult` carries counts and gaps:** the source, whether this exact file was already imported, first and last date, rows in the file, rows new, rows matched, rows enriched, rows unmatched, rows ignored, and a list of gaps.
+- **Three errors:** `UnrecognisedFile` (not a NetBank CSV or a statement PDF), `InvalidFile` (a row that cannot be read, with its line number), `StatementRejected` (with the reason).
+- **Nothing about the file is kept except its hash, dates and counts.** Not its name, which can contain an account number. Not its text.
+
+**An uploaded file never touches the disk.** `pdftotext` reads the PDF from memory and returns the text to memory. This is stronger than "parsed and then deleted" (decision 33): there is nothing to delete. `import_file` itself never deletes or moves anything, so importing from your Downloads folder leaves your copy alone. Uploads are capped at 10 MB.
+
+#### CSV rules
+
+1. **Recognised by the exact header** `"Transaction Date","Description","Amount","Balance"`. Every field is quoted and lines end with a line feed.
+2. **Read with a real CSV reader.** Real exports have rows with a comma inside the description.
+3. **Amounts and balances go from text to integer cents through a decimal type,** never a float. `-20` is -2000, `-7.5` is -750, `31.45` is 3145. A balance can be negative.
+4. **Dates are `DD/MM/YYYY`** and become `posted_date`.
+5. **The description is stored as the bank wrote it.** Splitting out the location and the transfer memo is Milestone 2's job.
+6. **One unreadable row rejects the whole file,** naming the line.
+
+#### Matching rule
+
+The identity rule (same account, same amount, same balance, dated within 3 days) is applied **one to one**:
+
+- A row in the file can claim at most one stored row, and a stored row can be claimed once.
+- Rows in the same file never match each other.
+- If several stored rows qualify, the nearest date wins.
+
+Example: two $7.50 coffees on the same day leave different balances, so they are different rows and both are kept. A harder case: +$10, -$10, +$10 on one day gives two rows with the same amount *and* the same balance. Both are kept, because the second one finds its only possible match already claimed. When next week's export repeats those two rows, each claims one stored row and nothing is added.
+
+The alternative, a unique rule on amount and balance in the database, would wrongly drop the second +$10.
+
+#### Balance chain check
+
+Run after every import, over the whole account. It needs no stored order.
+
+- **A row is a step between two balances:** from the balance before it (balance minus amount) to the balance after it.
+- **A day is complete if its rows can be lined up** from yesterday's closing balance, using every row exactly once. Where they end is that day's closing balance.
+- **A day that cannot be lined up is a gap,** reported as "rows are missing between date A and date B". The check then carries on from that day's own starting point. The rows are still imported. Nothing is guessed.
+
+Example: an export ends on 30 Nov with a closing balance of $812.40. The next export starts on 3 Dec, and its first row starts from $790.15. The result says rows are missing between 30 Nov and 3 Dec.
+
+Two details for whoever writes it:
+
+- **Do not walk the day greedily.** On about one real day in a hundred, two rows start from the same balance, so a walk that picks the wrong one hits a dead end and reports a false gap. Count the steps into and out of each balance instead: the day lines up if every balance has as many steps in as out, except the start (one more out) and the end (one more in), and all the steps are connected.
+- **The alternative was storing the bank's order from each file.** It needs renumbering every time two exports overlap. Checking only inside each file was the other option, and it misses a gap between two exports.
+
+#### Statement rules
+
+The text comes from `pdftotext -layout`, read into memory.
+
+1. **A row starts** on a line beginning with a day and month (`14 Dec`) at the page's date column. The date column is where the `Date Transaction` heading sits on that page.
+2. **A row ends** on the line that ends with a balance, such as `1,208.40 CR`. The figure just before the balance is the amount's size.
+3. **Lines in between belong to the row only if they start at the description column,** seven characters right of the date column. Everything else is dropped: page headers, the account number line, and the stray codes the bank prints in the margin.
+4. **The sign comes from the balance movement,** not from which column the amount is printed in. If the movement and the printed size disagree, the statement is rejected.
+5. **The year comes from the `OPENING BALANCE` line** and rolls over when the month goes backwards (December to January).
+6. **The statement must reconcile:** opening balance plus every row equals the closing balance. If not, it is rejected.
+7. **A dated line that never reaches a balance is a notice, not a transaction.** It is dropped.
+8. **`Value Date` becomes `purchase_date` only if it is 0 to 14 days before the posting date.** Anything else is ignored and counted.
+9. **The raw description is the row's text lines joined,** with the Value Date removed.
+10. **The account number is read in memory for one purpose:** if it appears inside a raw description, it is masked before saving. It is never stored.
+
+#### Statement acceptance
+
+- **Only rows dated inside the stored CSV range are considered.** Rows outside it are counted as ignored.
+- **At least 95% of those rows must match stored rows** on the identity rule. This is what proves the statement belongs to this account, without storing an account number.
+- **A statement with no rows inside the range is rejected:** there is nothing to match it against yet.
+- **A matched row gets `purchase_date` and `raw_description`.** A statement never inserts a row. Unmatched rows are counted and left out.
+- **Importing a second statement that covers the same rows writes the same values again.**
+
+#### Tables in migration 0001
+
+Only the tables this milestone reads and writes. Each later table arrives in the milestone that first uses it.
+
+| Table | Columns |
+|---|---|
+| `accounts` | `id`, `name`, `created_at` |
+| `imports` | `id`, `account_id`, `source` (`csv` or `statement`), `sha256`, `first_date`, `last_date`, `rows_total`, `rows_new`, `rows_matched`, `rows_enriched`, `rows_unmatched`, `rows_ignored`, `gaps`, `created_at`. Unique on account and hash. |
+| `transactions` | `id`, `account_id`, `posted_date`, `purchase_date`, `amount_cents`, `balance_cents`, `description`, `raw_description`, `created_by_import`, `enriched_by_import`, `created_at` |
+
+- **Two indexes on `transactions`:** account with amount and balance (for matching), and account with posted date.
+- **Merchant, category, location and memo columns arrive in Milestone 2.** The "last step finished" column on `imports` arrives in Milestone 5, with the upload graph.
+- **The migration runner is about 30 lines of our own:** files named `0001_name.sql` run in order, each in a transaction, and are recorded in `schema_migrations`. Forward only. Undoing a migration means restoring the backup taken before it.
+
+#### Profile and settings
+
+| Setting | Meaning |
+|---|---|
+| `BUDGIE_PROFILE` | `synthetic` (the default) or `real` |
+| `BUDGIE_DATABASE_URL_SYNTHETIC` | Defaults to the Docker database on port 5433, database `budgie_synthetic` |
+| `BUDGIE_DATABASE_URL_REAL` | No default. The real profile refuses to start without it. |
+| `BUDGIE_TEST_DATABASE_URL` | Where tests create their databases. Defaults to the Docker server. |
+
+- **The real database cannot be reached by accident.** It takes both `PROFILE=real` and an address in `.env`.
+- **The synthetic generator refuses to run on the real profile.**
+- **Settings come from the environment.** `make` passes `.env` to `uv run`, so no settings library is needed.
+
+#### Tests
+
+Tests cross six interfaces and nothing below them: `ledger.import_file`, `ledger.parse_csv`, `ledger.parse_statement`, `synth.generate`, `db.migrate` and `config.load`.
+
+- **The two parsers are tested directly (decision 71).** `parse_csv` takes the file's bytes. `parse_statement` takes the text `pdftotext` returns. Both return parsed rows and touch no database. Behaviours 1 and 10 below are their tests.
+- **Everything else in `ledger` is tested through `import_file`:** matching, the balance chain, statement acceptance, masking.
+
+- **One template per set of migrations.** The template database is named with a hash of the migration files, so it is rebuilt only when a migration changes.
+- **One database copy per test file,** dropped afterwards. The copy was measured at 0.2 seconds.
+- **One new account per test.** Every table has an account column, so tests in the same file cannot see each other's rows.
+
+Behaviours to test, in build order. Each is one failing test, then the code that passes it.
+
+1. Parsing the CSV fixture gives 12 rows in integer cents with a valid balance chain.
+2. Importing it gives 12 new rows and no gaps.
+3. Importing the same file again changes nothing and says so.
+4. An overlapping export matches the rows it shares and adds only the new ones.
+5. Two same-day rows identical on date, description and amount are both kept.
+6. Two rows with the same amount and the same balance are both kept, and a repeat export matches both.
+7. An export with a week missing in the middle is imported, with one gap naming the two dates.
+8. A file that is not a NetBank CSV or a PDF is rejected, and nothing is saved.
+9. A CSV with one unreadable row is rejected whole, naming the line.
+10. Parsing the statement text fixture gives 12 rows with the right signs, purchase dates and raw descriptions, and it reconciles.
+11. Importing the statement fills `purchase_date` and `raw_description` and adds no rows.
+12. A statement row dated one day away from its CSV row still matches.
+13. A statement from a different account is rejected, and nothing changes.
+14. Header lines planted in the middle of a row that crosses a page break do not reach the raw description, and the account number appears nowhere in the database.
+15. The profile defaults to synthetic, and the real profile refuses to start without its address.
+16. Running the migrations twice changes nothing the second time.
+17. The generator gives the same bytes for the same seed.
+18. A generated export and its statements import with every card purchase enriched, and the answer key matches what was imported.
+
+#### Synthetic generator
+
+- **It builds one true history first,** then derives both files from it. Each true event has a purchase date, a merchant or payee, an amount and a label saying what it was planted as.
+- **The CSV is written in NetBank's exact dialect:** the header, every field quoted, newest first, amounts with trailing zeros dropped.
+- **The statement is a real PDF,** written by about 60 lines of our own code in a fixed-width font, with no PDF library. A synthetic upload then goes through `pdftotext` exactly as a real one does.
+- **Posting lag follows the real pattern.** A card purchase posts 2 days later about half the time, 3 days a quarter of the time, and 1, 4 or 5 days otherwise. Nothing posts on a Sunday or Monday, so weekend purchases pile onto Tuesday. Transfers, pay and direct debits post the same day.
+- **The statement prints a Value Date only when it differs from the posting date,** as the real ones do.
+- **Statements carry a made-up name, address and account number,** margin codes, and a row that crosses a page break, so the tests have something to catch.
+- **An answer key is written beside the files:** `truth.json` lists every true event with its purchase date and its label. Evals read it later.
+- **The same seed gives the same bytes.**
+- **`--as-of` gives the export a user would download that day.** Running it for successive Mondays gives overlapping weekly exports.
+
+What the first persona plants (fortnightly pay on Fridays):
+
+| Planted | Example |
+|---|---|
+| Income and rent | Pay every second Friday. Rent as a transfer with a memo. |
+| Three habits | Food delivery on Thursdays and Sundays. Tea across more than ten shops. Fast food. |
+| Subscriptions | Monthly fixed charges, one with a price rise |
+| Decoys | A holiday week with five restaurant visits. A weekly fixed charge that looks like a habit. |
+| Awkward rows | Two identical coffees on one day. A description with a comma. Transfers to an own account. One large one-off. One overdraw fee. |
+
+**The persona's figures are invented.** The repo is public, and a persona built on anyone's real averages would publish them. The weekly and monthly personas arrive in Milestone 2.
+
+#### Commands and checks
+
+| Command | Does |
+|---|---|
+| `make dev` | Starts Postgres in Docker and runs the migrations on the synthetic database |
+| `make test` | Starts Postgres if needed and runs the tests |
+| `make lint` | `ruff` and `mypy` |
+| `make synth` | Writes a synthetic export, statements and answer key into `data/synthetic/` |
+| `make import FILE=<path>` | Imports one file and prints its counts. `PROFILE=real` for the real database. |
+
+- **Compose has one service:** Postgres 17 with pgvector, on port 5433, with a named volume.
+- **GitHub Actions** installs `poppler-utils`, starts the same Postgres image as a service, and runs lint, type checks and tests.
+- **`.gitignore` blocks bank files twice:** the whole `data/` folder, and every `.pdf` and `.csv` anywhere except `backend/tests/fixtures/`.
+
+#### Fixture shapes
+
+Both fixtures are hand-written with made-up rows. These lines show the shape only.
+
+```
+"Transaction Date","Description","Amount","Balance"
+"14/12/2026","Example Cafe (Sydney)","-7.5","1200.9"
+"14/12/2026","Example Cafe (Sydney)","-7.5","1208.4"
+"12/12/2026","Transfer To A Friend CommBank App dinner, drinks","-40","1215.9"
+```
+
+```
+                                        Statement 9          (Page 1 of 1)
+                                        Account Number    06 2000 12345678
+                                        Period    1 Dec 2026 - 14 Dec 2026
+     Date Transaction                                   Debit     Credit       Balance
+     01 Dec 2026 OPENING BALANCE                                            1,255.90 CR
+     12 Dec Transfer To A Friend CommBank App dinner,
+            drinks                                      40.00               1,215.90 CR
+     14 Dec EXAMPLE CAFE SYDNEY NS AUS
+            Card xx1234
+            Value Date 12/12/2026                        7.50               1,208.40 CR
+     14 Dec EXAMPLE CAFE SYDNEY NS AUS
+            Card xx1234
+            Value Date 12/12/2026                        7.50               1,200.90 CR
+     14 Dec 2026 CLOSING BALANCE                                            1,200.90 CR
+```
+
+### Facts checked on 2026-12-12
+
+Read from vendor pages and package registries on the day. Recheck before relying on any of them later.
+
+**LangGraph and LangChain**
+
+- `langgraph` 1.3.3, `langchain` 1.6.0, `langchain-anthropic` 1.9.1, `langgraph-checkpoint-postgres` 3.3.0. All need Python 3.11 or later.
+- `langgraph-supervisor` is no longer maintained. The docs recommend subagents as tools.
+- `create_react_agent` is deprecated in favour of `create_agent`.
+- The approval middleware's per-call mode needs `langchain` 1.4.6 or later, and the docs recommend it for new agents.
+- Event streaming (`astream_events`, version 3) was deprecated in 1.3.3. The docs say to use `stream()` with stream modes.
+- The Postgres checkpointer has no schema setting. Its tables follow the connection's search path.
+- Self-hosting LangGraph's Agent Server needs an Enterprise licence.
+
+**LangSmith**
+
+- `langsmith` 0.16.12, `openevals` 0.2.6.
+- Free plan: one seat, 5,000 traces a month with a hard stop unless a card is added, then $5 per thousand.
+- Feedback sent through the SDK extends a trace to 180 days by default. Feedback now needs the project's id.
+- The older run-listing methods stop working on 15 February 2027.
+
+**Claude**
+
+- Model ids and prices as in "Models and cost", from the `claude-api` reference cached on 2026-11-03.
+
+**Hosting**
+
+- Cloud Run: 180,000 CPU-seconds free a month, requests up to 60 minutes, CPU throttled after the response.
+- Cloud Tasks: 1 million operations free a month, scheduled up to 30 days ahead.
+- Neon free plan: 1 GB, 100 compute-hours a month, sleeps after 5 minutes, Sydney region, pgvector.
+- Google sign-in on Cloud Run without a load balancer was announced as generally available in March 2026.
+
+**Corpus and files**
+
+- Moneysmart is all rights reserved: reproducing extracts needs ASIC's written permission.
+- The US consumer finance bureau's material is public domain: about 673 question pages and 160 guides.
+- ACCC is CC BY 4.0 and Scamwatch is CC BY 3.0 Australia: about 130 pages between them.
+- Every Python PDF library checked calls its layout mode experimental. `pdftotext` matched every row of the real statements.
+
+**RAG evaluation and reranking**
+
+- `ragas` 0.4.4 (14 Nov 2026) needs Python 3.9 or later. It installs `openai`, `langchain`, `langchain-community` and `langchain_openai` with no version limits. Its install page still shows LangChain 0.2 pins.
+- A project seen using `ragas` 0.4.3 pins LangChain 0.3.27 beside it, noting that RAGAS still imports modules missing from LangChain 1.x. Whether 0.4.4 fixed this was not tested.
+- RAGAS's current scores are imported from `ragas.metrics.collections`: `ContextPrecision`, `ContextRecall`, `Faithfulness`, `AnswerRelevancy`. The older metrics API is marked for removal in 1.0.
+- RAGAS documents an Anthropic judge through `llm_factory(model, provider="anthropic", client=...)`. Its embedding examples are OpenAI, with other providers through LiteLLM.
+- RAGAS's LangSmith page covers tracing the judge's calls only. It does not send scores to LangSmith.
+- Anthropic offers no embedding or reranking model of its own. Its docs point to Voyage AI.
+- Voyage: `rerank-3` at $0.05 per million tokens and `voyage-4-lite` embeddings at $0.02, with the first 200 million tokens of each free per account. Embeddings default to 1,024 dimensions, which fits a pgvector index (limit 2,000).
+- Voyage keeps and may train on inputs unless the account opts out, and opting out needs a payment method on file.
+- Cohere's trial keys are not for production, are limited to 1,000 calls a month, and trial inputs may be used for research.
+
+## Decision log
+
+Each entry gives the choice, the alternatives considered, and why. All dated 2026-12-12. Entries are never deleted: a later entry that changes an earlier one says so, and the earlier one carries a note.
+
+1. **Three questions, and a 30-second weekly review.** *Alternatives:* a subscriptions question in place of safe-to-spend. *Why:* these are the three the owner wants answered, and question 1 should look like a household budget table.
+2. **The CSV creates transactions and statement PDFs enrich them.** *Alternatives:* posting dates only, with days taken from the interview; estimating the purchase day from the lag; statements as the only source; either source creating rows. *Why:* the CSV has no purchase date and its day-of-week pattern is wrong, a probe showed statements match the CSV exactly, statements arrive too rarely to drive a weekly review, and the CSV's clean trading names cannot be derived from statement text.
+3. **Transaction identity is account, amount and balance, dated within 3 days.** *Alternatives:* date, amount, description and balance, as first planned. *Why:* the two sources describe the same transaction with different text, and amount plus balance is unique in the real data.
+4. **v1 includes everything in the original plan except the Shortcuts automation.** *Alternatives:* the agent recommended cutting the supervisor, RAG, the cancel flow, the monthly pattern check and summarisation, treating the chat agent and the offline planner as the two real agent roles, and testing a supervisor afterwards as an experiment. *Why:* The owner wants each of those skills demonstrated in v1.
+5. **Finer categories mapped to budget lines, using a general list.** *Alternatives:* categories equal to the budget lines; a list shaped around one person. *Why:* the budget table stays as drawn while chat can answer at a finer level, and the product should cover common expenses for anyone.
+6. **Categorise merchants, with a lookup table and corrections that win.** *Alternatives:* a model call per transaction; hand-written keyword rules. *Why:* a two-year export holds about four rows for every distinct description, results stay consistent, and it gives a clean accuracy eval.
+7. **First habits are food delivery, tea and boba, and fast food.** *Alternatives:* including a market-stall habit. *Why:* they are common, sizeable and detectable from merchant names. Stall spending barely shows in card data, so that card is made by hand.
+8. **A habit card has three parts and is versioned.** *Alternatives:* one flat record that mixes computed and stated fields. *Why:* the model never writes a number, and a reminder can be traced to the card version behind it.
+9. **New patterns are checked on every upload and raised after three weeks of evidence.** *Alternatives:* a monthly check. *Why:* The owner found monthly too slow.
+10. **Budgie proposes the budget and the user confirms it.** *Alternatives:* the user types in their own budget. *Why:* The owner wants it derived from the statements.
+11. **Budget lines are fixed, flexible or reserve.** *Alternatives:* comparing every line week by week. *Why:* a lumpy annual bill would show as one blown week and 51 weeks of false savings.
+12. **Saving is the net of transfers to destinations confirmed in setup.** *Alternatives:* income minus spending; importing the savings account. *Why:* it uses data already in the export, stays honest when savings are drawn on, and only the user can say which transfers are savings.
+13. **A reasonable goal is three levels built from the user's own achievable weeks, explained by habit targets.** *Alternatives:* a rule of thumb such as 20% of pay; what is left over now. *Why:* a percentage ignores fixed costs, and the leftover only describes current behaviour.
+14. **Postgres.** *Alternatives:* SQLite, as first planned. *Why:* The owner will host it, and one database can also hold chat checkpoints and the guides index.
+15. **Plain SQL, integer cents, the category stored on the transaction, brand-level merchants.** *Alternatives:* an ORM (SQLModel); decimals; computing the category at query time; one merchant per description. *Why:* the tools are aggregate queries, evals check answers against SQL, and each choice keeps those queries simple and explainable.
+16. **Habits come from open merchant types, discovery on the leftovers, and declared habits.** *Alternatives:* grouping by a model at interview time only; a fixed type list; clustering name embeddings. *Why:* a fixed list cannot cover a new hobby, interview-time grouping freezes membership and varies between runs, and embeddings add nothing at a few hundred merchants.
+17. **One user per installation, a public repo, and a synthetic demo.** *Alternatives:* a private tool; a hosted multi-user service. *Why:* it gives a link anyone can try, without holding strangers' bank data. *Revised by decision 38: there is no hosted demo.*
+18. **One thread per cycle, with a right panel.** *Alternatives:* chat only; chat plus fixed Overview and Transactions pages; a dashboard with chat in a side panel. *Why:* The owner's design. The thread is the record of a cycle, and the panel shows detail on demand.
+19. **Guides come from Moneysmart, cancelling is a tracked intention, and "what if" is a computed projection.** *Alternatives:* guides written by the owner; a cancel confirmation with no follow-up. *Why:* retrieval over a real corpus with checkable citations is worth showing, and confirming a charge has stopped is what makes cancelling useful. *Revised by decision 43: Moneysmart needs permission, so an open corpus is used.*
+20. **A fifth specialist, Habits, owns patterns, cards, suggestions and the reminder plan.** *Alternatives:* three specialists, with habit work unowned. *Why:* The owner's addition. It is the centre of the product.
+21. **One Habits specialist with generate, choose and check steps inside it.** *Alternatives:* a separate Suggestions specialist. *Why:* both need the same context and questions would not route cleanly. The split is recorded as an experiment to run against the same eval dataset.
+22. **Nothing is off-limits for suggestions. Fixed commitments come up less often, and anything can be snoozed.** *Alternatives:* fixed commitments off-limits by default; raised only in four named situations; a permanent "protect" flag. *Why:* The owner's rule. People do move house or pause training when they need to.
+23. **Short-term and long-term goals are separate, and a short-term goal uses temporary cuts before asking to draw on long-term saving.** *Alternatives:* short-term always on top; short-term pausing long-term. *Why:* the first makes many goals impossible and the second makes raiding savings the default.
+24. **Low cash is projected after each upload and leads the review message.** *Alternatives:* a separate warning message; mid-week budget alerts. *Why:* Budgie only learns about spending at upload, and three messages at once is too many.
+25. **Telegram is send-only and every action happens in the web app.** *Alternatives:* 👍/👎 buttons on Telegram. *Why:* The owner's rule: Telegram for receiving, the app for acting.
+26. **Reminder feedback is one choice per habit in the review.** *Alternatives:* rating each reminder in the web app, with or without a cut-off; rating on Telegram. *Why:* nobody reopens old cards to rate them, and the choices that matter are about timing, frequency and pausing.
+27. **Reminders have two forms, skip and save or over budget, and one message is sent per upload.** *Alternatives:* a single pattern-only wording. *Why:* The owner's definition of a reminder.
+28. **Files are attached in the composer, and reminders wind down as data ages.** *Alternatives:* a watched folder; a separate upload page; reminders continuing on old data. *Why:* it fits the thread model, and a confidently wrong reminder costs trust.
+29. **Success is an eight-week personal scorecard, a portfolio scorecard, and a rule separating an export problem from an agent problem.** *Alternatives:* fixing all eval targets now. *Why:* targets set before a baseline are guesses.
+30. **Write up now and design the rest of the architecture in a new session.** *Alternatives:* continuing in the same session. *Why:* 29 decisions existed only in conversation.
+
+Entries 31 onward come from the architecture session, also on 2026-12-12.
+
+31. **Real data goes to Claude as it is, except identifiers.** Merchants, suburbs, amounts, dates, balances, payee names, transfer memos and chat messages are sent. The account number, BSB, the user's own name and address, and statement files and their raw page text never are. This reverses categorisation rule 6, so Claude now categorises transfers. *Alternatives:* an allow-list with payee placeholders and no memos; memos sent after scrubbing known names; sentences with slots so Claude never sees an amount. *Why:* the checked risk is small (30-day retention, no training by default) and the fraud-grade data exists only in the statement header. A replay of a year of real transfers showed a payee-and-memo lookup with no model would send about half of them to the review queue. Placeholders also complicate streamed answers. Each person runs their own copy with their own keys.
+32. **LangSmith tracing is on for real data, in a separate `budgie-real` project on the free plan.** Eval datasets are built from the synthetic profile only, and nothing from `budgie-real` is shared or screenshotted. *Alternatives:* tracing with inputs and outputs hidden; local traces in Phoenix; tracing off. *Why:* LangSmith holds the same content as Anthropic for less time (14 days, or 180 once feedback is attached), real failures are the ones worth debugging, and the reminder feedback loop needs real traces to attach to.
+33. **Uploaded files are parsed and then deleted.** The database keeps the file hash, period and row counts. The account number is never stored: a statement is accepted only if at least 95% of its rows inside the CSV's date range match existing rows. *Alternatives:* keeping the original in a gitignored folder; keeping it encrypted. *Why:* nothing reads the file twice, and a hosted copy then never holds a name, address or account number. *Strengthened by decision 62: uploaded files are never written to disk at all.*
+34. **Real data runs on the laptop until the Telegram milestone, then on one small private server reachable only through Tailscale.** No sign-in is built. *Alternatives:* laptop only; laptop plus a tiny hosted sender; a public address behind a login; an always-on machine at home. *Why:* a sleeping laptop sends nothing, and this is the only option where both the reminder and its link work with the laptop closed, without login code standing between the internet and bank history. *Superseded by decision 56: the hosted copy is serverless, behind Google sign-in. Real data still runs on the laptop until Milestone 6.*
+35. **An encrypted dump is taken after each upload and before each migration.** The last 8 are kept, `make backup-pull` copies them to the laptop, the restore is tested once, and the synthetic database is never backed up. The public key sits on the server and the private key only on the laptop. *Alternatives:* a nightly dump (the agent's first recommendation, which the owner found too frequent); provider disk snapshots; a cloud storage bucket; none. *Why:* the database only changes meaningfully at upload, and the two realistic failures are a bad migration and a lost server. *Revised by decision 56: the timing and the count of 8 stand. The dump is now `make backup`, run on the laptop against Neon and written encrypted into the gitignored `data/backups/`. There is no server-side key and no `make backup-pull`.*
+36. **The server is a DigitalOcean droplet in Sydney, with the database on an encrypted volume.** *Alternatives:* Fly.io (its own config, limited Compose support); Oracle's free tier (may reclaim an idle machine); Hetzner (no Australian region). *Why:* a plain machine runs the same Compose file as the laptop, and switching provider later is cheap. *Superseded by decision 56. The droplet is now the fallback.*
+37. **Postgres runs in the Compose file beside the app. TablePlus connects over SSH through Tailscale for manual edits.** *Alternatives:* Supabase or Neon. *Why:* a managed database is reachable from the internet, differs from the local setup, and removes no server. The dashboard was the only draw, and TablePlus covers it. *Superseded for production by decision 56: the database is Neon, which has the dashboard and SQL editor, and TablePlus connects to it directly. Local Postgres still runs in Compose.*
+38. **No hosted demo.** The portfolio piece is a recorded walkthrough, `make demo` on a fresh clone, and written instructions for deploying and testing. This revises decision 17. *Alternatives:* a live demo with a database copy per visitor (measured at 0.2 seconds from a template); a shared demo reset nightly; the video first and a live demo after. *Why:* The owner's choice. A live demo costs days of demo-only code, a second server and Claude credit spent by strangers.
+39. **`make dev` runs Postgres in Docker and the backend and frontend directly, with live reload.** The profile defaults to synthetic, `PROFILE=real` is typed explicitly, and outside the real profile Telegram messages are logged, not sent. Docker Postgres uses port 5433 locally because Homebrew Postgres holds 5432. *Alternatives:* everything in Docker locally; separate commands in the README. *Why:* live reload matters while writing the graph, and the server differs only by switching on two more containers in the same Compose file. *Revised by decision 56: production is one Cloud Run service, not two more containers.*
+40. **The supervisor calls the five specialists as tools, and is the only voice.** *Alternatives:* the supervisor routes and the specialist answers directly under its own label (the agent's recommendation); free handoffs between specialists. *Why:* The owner's choice, because it is the pattern the current LangGraph docs recommend. Its costs are contained by short structured findings, a figure check after each answer, and labels drawn from the specialists called.
+41. **Three graphs over shared modules.** A chat graph built with `create_agent`, and hand-written upload and setup graphs. The upload graph is the offline planner. *Alternatives:* one graph with upload and setup as tools; a chat graph only, with the rest as plain Python. *Why:* the planner should be predictable and cheap, and chat should be flexible. Plain Python would lose pause-and-resume for setup and a single trace per upload.
+42. **Chat approvals use the built-in approval middleware, in per-call mode.** A write tool's arguments are the whole change in readable terms, and the panel shows the current values. Setup and the habit interview pause with a raw `interrupt()`. *Alternatives:* a pause inside each write tool that builds a before-and-after card (the agent's recommendation). *Why:* The owner's point: with well-defined tools the arguments are enough, and the live panel already shows what is being changed. Each graph then has one pause mechanism.
+43. **Guides come from an open corpus: the US consumer finance bureau's public-domain material, plus Australian CC BY pages from ACCC and Scamwatch.** Each document carries its country, licence and attribution, and an answer names the country of its source. This revises decision 19. *Alternatives:* guides written by the owner, with ASIC's permission requested in parallel (the agent's recommendation); waiting for permission; fetching Moneysmart anyway; dropping Guides. *Why:* Moneysmart needs written permission to reproduce. About 830 pages keep retrieval doing real work from the first day, which ten of the owner's own guides would not.
+44. **Twenty-three tools, and buttons that bypass the model.** No arithmetic is left to the model, write tools mirror the parts of the thing they change, and card and panel buttons call the backend directly. *Alternatives:* fewer, broader tools; routing button taps through chat. *Why:* each tool answers a question from the scope, a small write tool gives a readable approval card, and a tap is already a decision.
+45. **Habit cards, goals and routine live in Budgie's own tables.** A context block is built from them each turn. LangGraph's long-term store is not used. *Alternatives:* the store for all three; the store for routine only. *Why:* these are versioned records the panel and evals query. With 5 to 20 routine facts, searching can only lose to showing them all. The store is the option to revisit past about 50 free-form notes.
+46. **`thread_items` is the record of what the screen shows, and the checkpoint is the model's memory.** A cycle summary is written when a cycle closes. *Alternatives:* the checkpoint as the single record. *Why:* cards come from the upload graph, links need permanent ids, old cycles have no checkpoint, and summarising rewrites checkpoint state.
+47. **A six-event contract over server-sent events, with chat components owned in the repo.** TypeScript types are generated from the Python definitions. *Alternatives:* assistant-ui; LangChain's `useStream`; the Vercel AI SDK; CopilotKit. *Why:* the sidebar, cards and panel are custom under any library. `useStream` needs the Agent Server to load a saved thread, the AI SDK has no Python support, and CopilotKit is the heaviest.
+48. **Three columns on a wide screen, a drawer and a slide-up sheet on a phone, and links made of thread, item and panel.** A habit reminder's link opens the thread with that habit's sheet up. *Alternatives:* a link to the thread only; the habit card as its own page. *Why:* a reminder is about one habit, and swiping the sheet away leaves the user in the thread where they can reply.
+49. **The `nudges` table is the schedule, and every message is a row.** Both wordings are written and checked at plan time, the rules run in code when a row fires, and a row more than 30 minutes late is dropped. *Alternatives:* a scheduler library inside the backend; the server's cron. *Why:* a plan that can be read as rows, replayed in a test and traced to a card version. The worker container first chosen to fire the rows was replaced by Cloud Tasks in decision 56.
+50. **Reminder results and review choices are recorded in Postgres and mirrored to LangSmith as feedback on the plan's trace.** A feedback at plan time extends the trace to 180 days. *Alternatives:* LangSmith only; Postgres only. *Why:* the review needs these numbers to build the next plan, and a trace can expire before its result arrives. Postgres is the record and LangSmith is the lens.
+51. **Eleven eval datasets in three levels: single step, single turn and multi turn.** Pure code gets plain tests. Three synthetic personas, and a dev and test split. *Alternatives:* the four datasets in "LangSmith eval setup"; single-step and single-turn only (the agent's first list). *Why:* an eval belongs where the model decides something. The owner added the multi-turn level, which tests the one weakness subagents-as-tools is known for: a specialist remembers nothing between turns.
+52. **Three eval tiers, and a judge is trusted at 85% agreement with 8 of 10 planted failures caught.** Every push replays recorded smoke examples for free, changed steps run live and local, and full runs are uploaded per milestone. *Alternatives:* uploading every run. *Why:* the free plan stops at 5,000 traces a month, shared with real use.
+53. **Haiku 5.5 for bulk steps, Sonnet 5.5 for the supervisor, specialists and interviews, Opus 5.5 for judges.** *Alternatives:* Opus for the supervisor with a Fable judge (about $25 a month more while developing); Haiku everywhere but the judge. *Why:* routing among five specialists and wording short answers is within Sonnet's range, Haiku is 20 times cheaper for tagging, and the judge sits one tier above what it judges. "Supervisor on Opus against Sonnet" is the first experiment.
+54. **One Python package of ten domain modules under three thin layers, beside one Next.js app.** The domain never imports the layers, seams exist only where two adapters do, tests cross module interfaces on real Postgres, statement text stays on `pdftotext`, and the project pins Python 3.13. *Alternatives:* a Python PDF library; Python 3.14; separate packages. *Why:* the agent can be replaced without touching the money code, `pdftotext` matched every real statement row while each library calls its layout mode experimental, and LangGraph's metadata stops at 3.13.
+55. **The milestone order holds, hosting moves into Milestone 6, and the eight-week trial starts after Milestone 6.** *Alternatives:* starting the trial after Milestone 9. *Why:* real use is the fastest source of bugs and the slowest source of results, and the personal scorecard does not depend on the supervisor.
+56. **Production is serverless: Cloud Run, Cloud Tasks and Neon, behind Google sign-in.** The web app is built to static files and served by the backend, backups are a laptop command, and Tailscale is dropped. This supersedes decisions 34, 36 and 37 and the server-side parts of 35 and 39. *Alternatives:* the DigitalOcean droplet as first decided ($6 to $12 a month, private, idle almost all the time). *Why:* The owner's point: one upload and a few questions a week do not need an always-on machine. It costs about $0, removes the Tailscale-on-iPhone risk and gives the database dashboard the owner wanted. The droplet stays as the fallback: the same image moves there with no code change if streaming fails through Google sign-in.
+57. **Reranking is added in Milestone 8 as a measured experiment: hybrid search alone against hybrid plus reranking.** It stays on in production only if it wins on the test split. *Alternatives:* building it into Milestone 7 without measuring; leaving it out. *Why:* The owner wants reranking shown, and a before-and-after number on 40 questions is a stronger portfolio piece than a reranker added on faith. *Borrowed practice:* fetch about 20 candidates and keep the top few, and say plainly when no reranker is configured instead of faking one.
+58. **RAGAS scores the `guides` dataset in Milestone 8, beside Budgie's own checks, from a separate environment.** Four scores: context precision, context recall, faithfulness and answer relevancy. *Alternatives:* Budgie's code checks and one judge only (the agent's recommendation); RAGAS inside the main environment. *Why:* The owner wants RAGAS shown. It needs older LangChain packages than Budgie uses, so it reads an exported file and never touches the app. *Borrowed practice:* code checks first with a judge-less run reported as partial, a reference answer per question, and thresholds treated as specific to this dataset.
+59. **The reranker is Voyage `rerank-3`.** The account opts out of training before any real question is sent, which needs a card on file, and reranking falls back to hybrid order when no key is set. *Alternatives:* a Haiku call that orders the candidates (no new company, but not a reranking model); Cohere (trial keys are not for ongoing use, and trial inputs may be used for research); a local reranking model (loads on every cold start). *Why:* The owner's choice. Anthropic has no reranker and points to Voyage, it is a purpose-built model, and it is free at this size.
+60. **Guide search embeddings are Voyage `voyage-4-lite`, at 1,024 dimensions.** This brings Voyage, and its training opt-out, forward to Milestone 7. Without a key, search is keyword-only. *Alternatives:* a small local model (the earlier preference: it loads on every cold start on Cloud Run and needs Python 3.13 wheels); keyword search only. *Why:* the same account and key as the reranker, no new company, free at this size, and no cold-start cost.
+
+Entries 61 to 71 are the Milestone 1 design, also on 2026-12-12. Entry 71 was added when the Milestone 1 spec was written.
+
+61. **An import takes the file's bytes, recognises the type from the content, and lands whole or not at all.** Nothing about the file is kept but its hash, dates and counts. *Alternatives:* a file path; trusting the file extension; importing the readable rows of a bad file. *Why:* bytes let an upload stay in memory, a file name can carry an account number, and a half-imported file leaves a balance chain nobody can explain.
+62. **An uploaded file is never written to disk.** This strengthens decision 33, which said parsed and then deleted. *Alternatives:* a temporary file deleted afterwards. *Why:* `pdftotext` was checked reading a PDF from memory with identical output, so there is nothing to delete and nothing to forget to delete.
+63. **Identity matching is one to one.** A row claims at most one stored row, rows in one file never match each other, and the nearest date wins. *Alternatives:* a unique rule on account, amount and balance. *Why:* a balance can return to the same figure on one day (+$10, -$10, +$10), and a unique rule would drop a real transaction.
+64. **The balance chain is checked by lining up each day's rows by their balances, with no stored order.** *Alternatives:* storing the bank's order from each file; checking only inside each file. *Why:* stored order needs renumbering whenever exports overlap, and a per-file check misses a gap between two exports. On the real data it found no false gap and caught every removed row.
+65. **A statement amount's sign comes from the balance movement, and rows are bounded by column position.** A statement that does not reconcile is rejected. *Alternatives:* reading the sign from the debit and credit columns; taking every line between two dates as part of the row. *Why:* column positions shift between pages, and the looser rule let stray lines into raw descriptions. The account number sits on every page header, so the row boundary is a privacy rule too.
+66. **A Value Date is used only if it is 0 to 14 days before the posting date.** *Alternatives:* trusting every Value Date. *Why:* almost every real one is in that window, and the few outside it would put a purchase on the wrong day.
+67. **Migration 0001 creates three tables, and each later table arrives with the milestone that uses it.** The runner is our own and forward only. *Alternatives:* creating every table now; Alembic or another migration tool. *Why:* a table with no code reading it is a guess, and a 30-line runner over numbered SQL files is easy to explain. Undo is the backup taken before each migration (decision 35).
+68. **The real database has no default address, and each test creates a new account.** *Alternatives:* a default real database beside the synthetic one; a new database per test. *Why:* reaching real data should take two deliberate steps, and the account column already isolates tests inside one file's database.
+69. **The synthetic generator builds one true history and derives both files from it, writing the statement as a real PDF with no library.** Its figures are invented. *Alternatives:* a PDF library; a statement text file that skips `pdftotext`; a persona built on the real averages. *Why:* a synthetic upload should take the same path as a real one, the hand-written PDF was tested, and the repo is public so real averages must not be in it.
+70. **A later session builds Milestone 1 from the written design, and the owner reviews it.** The owner writes the agent graph, the tools and the eval logic by hand, and Milestone 1 contains none of those. *Alternatives:* the owner writing the importer too. *Why:* the owner's choice. The importer is plumbing.
+71. **The two parsers are tested directly, as well as through `import_file`.** `parse_csv` takes the file's bytes and `parse_statement` takes the text `pdftotext` returns. Both are pure: no database. This changes the Milestone 1 test rule from four interfaces to six. *Alternatives:* testing parsing only through `import_file` (the agent's recommendation). *Why:* The owner's choice. A parsing failure then names the parser, and those tests need no database. The cost is that changing the shape of a parsed row breaks them.
+
+## Open questions
+
+Every architecture item is decided (decisions 31 to 71), and Milestone 1 is designed in detail. What is left is facts that can only be tested by building, and values to tune.
+
+### To verify, each at the milestone that can test it
+
+| Question | When | If the answer is bad |
+|---|---|---|
+| Does a streamed answer arrive piece by piece through Google sign-in on Cloud Run? The docs do not say. | First hour of Milestone 6, with a ten-line test stream | Move the same image to the droplet behind Tailscale (decision 56) |
+| Does Google sign-in on Cloud Run work for a personal Google account? It needs a custom OAuth client. | First hour of Milestone 6 | The droplet |
+| Can a Cloud Tasks call reach `/internal/nudges/{id}/fire` on a service behind Google sign-in? Expected to work with a service account's identity token. Not tested. | Milestone 6 | The droplet, where the local loop is the timer |
+| Does a link tapped in Telegram on an iPhone open already signed in? Telegram's in-app browser may not share Safari's Google session. | Milestone 6 | Set Telegram to open links in Safari |
+| How long is a cold start for this image? | Milestone 6 | Trim imports, or pay for one warm instance |
+| Does the free LangSmith plan extend a trace to 180 days without a card on file? | Milestone 6 | Results stay in Postgres only. The design already allows for an expired trace. |
+| How are model responses recorded and replayed for the smoke evals with no key? `LANGSMITH_TEST_CACHE` is the candidate. | Milestone 2 | A small recording format of our own in `evals/recordings/` |
+| Does RAGAS's Anthropic route work with Claude 5.5 models? Sonnet 5.5 and Opus 5.5 reject a forced tool call and sampling settings, and RAGAS may send either. | Milestone 8, first hour | A small judge adapter of our own inside the RAGAS environment, or an older Claude model as the RAGAS judge |
+| What does a RAGAS run cost? Estimated at about $6 with Opus as judge: 40 examples, about 8 judge calls each. Not measured. | Milestone 8 | Sonnet as the RAGAS judge |
+| Which US-only topics are left out of the guides corpus when the index is built? | Milestone 7 | Not applicable: this is a list to write |
+| Do `openevals` simulations cope with a run that pauses for approval? The docs are silent. | Milestone 7, before the datasets are built | The wrapper that applies scripted answers at each pause, written by the owner |
+| Do `openevals` trajectory evaluators see tool calls made inside a specialist? The docs are silent. | Milestone 7 | Use the two-layer trajectory saved on each `thread_items` row |
+| Can older statements be downloaded, and can one be requested on demand? | Any time | Older rows keep posting dates only |
+| Do purchases with no Value Date settle the same day? Assumed. One more sign that they do: no real row prints a Value Date equal to its posting date, so the bank seems to print it only when the two differ. | Any time | Day-of-week evidence for those rows is off by the posting lag |
+| Does Neon offer Postgres 17 with pgvector? Local development and tests are designed on that version. | Milestone 6 | Change the local image to the version Neon offers |
+
+### Values to tune
+
+- **Detection and suggestion thresholds:** 6 of 13 weeks, $10 a week, 60% real purchase dates, three months between fixed-commitment suggestions, one review in four. Starting values, tuned against the evals.
+- **Eval targets** for categorisation, detection and routing: set after each first baseline run (decision 29).
+- **Model costs:** estimates until Milestone 3 measures them.
+- **Reminder and context settings:** the 30-minute lateness rule, three cycle summaries in the context block, and the in-thread summarising threshold.
+- **Amounts you typed yourself:** the figure check passes an amount only if it appeared in a tool result that turn. An amount from your own message ("can I afford $180?") needs a rule: either tools echo it back, or the check also accepts amounts from that turn's message. To settle at Milestone 3, when the check is first built.
+- **Fixed messages:** each one sets up the next when it fires, and each upload tops them up. If that proves fragile, Cloud Scheduler's three free jobs are the alternative.
+
+### Product details left for setup or later
+
+- Which transfers count as saving, and whether car repayments, health insurance, gym, phone and subscriptions get their own budget lines. Both are answered by the user during setup, not designed in advance.
+- Later options: clustering merchant-name embeddings at multi-user scale, day-and-place clustering for market stalls and hobbies, a user layer above accounts, LangGraph's long-term store if free-form notes pass about 50, and a Moneysmart corpus if ASIC gives permission.
+
+## Milestones
+
+Confirmed 2026-12-12 in the architecture session (decision 55). The order is unchanged. Hosting moved from Milestone 9 into Milestone 6, and the eight-week personal trial starts when Milestone 6 is done.
+
+0. **Architecture.** Done on 2026-12-12.
+1. **Skeleton and import.** The repo layout, Compose with Postgres on port 5433, the Makefile (`make dev`, `make test`), numbered migrations, tests on a database copied from a template, and GitHub Actions. The `ledger` module: the CSV importer (identity rule, file hash, balance-chain check), statement enrichment with the 95% rule, and files that never touch the disk. A small command line for migrating, importing and generating. The full design is under "Milestone 1 in detail". The profile switch, the synthetic generator for both file types (posting lag, planted habits, decoys), `.env.example`, `.gitignore`, a README stub.
+2. **Categorisation and money core.** The seeded taxonomy, structural rules, the merchant table, model tagging of unseen merchants and new transfers, corrections, recurring detection, cycles, budget lines, safe-to-spend and the low-cash projection. `llm.py` with the scripted fake model. Three synthetic personas. Tracing on, eval tiers 1 and 2, and the `categorisation` dataset with its baseline.
+3. **Single agent and the cycle threads.** One agent with read tools, `threads` and `thread_items`, the six-event contract with generated types, the three-column layout with the phone sheet and links, upload through the composer, and the first `questions` examples with the figure check. Token costs are measured here and replace the estimates.
+4. **Setup interview.** The setup graph and the habit interview graph with their pause cards. The approval middleware with the first write tools. The `interview` dataset.
+5. **Habits loop.** Open types, discovery on upload, suggestions with generate, choose and check, the full upload graph, the review with its per-habit choices, reminder rows (written and logged, not yet sent), cycle close, cycle summaries and the context block. The `discovery`, `suggestions`, `reminders` and `review` datasets.
+6. **Telegram, scheduling and hosting.** First hour: test a stream through Google sign-in on Cloud Run. Then Cloud Run, Neon, the Cloud Tasks timer, the five send-only messages with the firing rules, `make deploy`, `make backup` with one tested restore, and the feedback mirror to LangSmith. **The eight-week personal trial starts when this is done.**
+7. **Supervisor and specialists.** Subagents as tools, the rest of the 23 tools, the two-layer trajectory and labels, subscription tracking, short-term goals, "what if" projections, routine facts, and the guides corpus with hybrid search on Voyage embeddings (opt the Voyage account out of training first). The `routing`, `writes` and `guides` datasets.
+8. **Full evals.** All eleven datasets with test splits, scripted and simulated conversations, judge calibration, and baseline against after numbers in the README. The Voyage reranker for guide search, and the four experiments, the fourth being hybrid search against hybrid plus reranking. RAGAS scores on the `guides` dataset from its own environment, with reference answers added to the 40 examples.
+9. **Publish.** The recorded walkthrough, `make demo` checked on a fresh clone, written deploy and test instructions, the "what leaves your machine" note, and the README with diagram and results.
+
+**Exact first step for Milestone 1.**
+
+1. In the repo, which holds only a LICENSE and documents on `main`, create a branch named `milestone-1-import`.
+2. Create `backend/` as a `uv` project pinned to Python 3.13, with `pytest` as its only dependency. Nothing else yet: no Compose file, no database.
+3. Hand-write two synthetic fixtures in `backend/tests/fixtures/`. No real rows.
+   - `netbank_12_rows.csv`: the header row `"Transaction Date","Description","Amount","Balance"`, every field quoted, `DD/MM/YYYY` dates, newest first, amounts with mixed decimals (`-20`, `-7.5`, `31.45`), one pair of rows identical on date, description and amount, and an unbroken balance chain.
+   - `statement_12_rows.txt`: the same 12 transactions as statement text in the `pdftotext -layout` shape, with a Value Date line on some rows. "Fixture shapes" shows both.
+4. Write the first failing test, `backend/tests/ledger/test_parse_csv.py`: parsing the CSV fixture yields 12 rows, every amount and balance is integer cents, and the balance chain holds from the oldest row to the newest.
+
+The test fails because `budgie.ledger` does not exist. A later session then builds Milestone 1 from "Milestone 1 in detail", one behaviour at a time in the order listed there, for the owner to review (decision 70).
+
+## Privacy
+
+- Real bank data must never be committed. It lives in the gitignored `data/`, and uploaded files are parsed in memory and never written to disk.
+- What reaches Anthropic, LangSmith, Neon, Google Cloud and Telegram, and what never leaves, is listed under "Architecture", in "Privacy: what leaves the machine" (decisions 31 to 33).
+- Eval datasets, demo material and anything shared come from the synthetic personas only.
