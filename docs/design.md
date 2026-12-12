@@ -889,7 +889,7 @@ import_file(db, account_id, data) -> ImportResult
 - **Three errors:** `UnrecognisedFile` (not a NetBank CSV or a statement PDF), `InvalidFile` (a row that cannot be read, with its line number), `StatementRejected` (with the reason).
 - **Nothing about the file is kept except its hash, dates and counts.** Not its name, which can contain an account number. Not its text.
 
-**An uploaded file never touches the disk.** `pdftotext` reads the PDF from memory and returns the text to memory. This is stronger than "parsed and then deleted" (decision 33): there is nothing to delete. `import_file` itself never deletes or moves anything, so importing from your Downloads folder leaves your copy alone. Uploads are capped at 10 MB.
+**An uploaded file never touches the disk.** `pdftotext` reads the PDF from memory and returns the text to memory. This is stronger than "parsed and then deleted" (decision 33): there is nothing to delete. `import_file` itself never deletes or moves anything, so importing from your Downloads folder leaves your copy alone. Uploads are capped at 10 MB, by the upload route in Milestone 3 (decision 72).
 
 #### CSV rules
 
@@ -1207,6 +1207,7 @@ Entries 61 to 71 are the Milestone 1 design, also on 2026-12-12. Entry 71 was ad
 69. **The synthetic generator builds one true history and derives both files from it, writing the statement as a real PDF with no library.** Its figures are invented. *Alternatives:* a PDF library; a statement text file that skips `pdftotext`; a persona built on the real averages. *Why:* a synthetic upload should take the same path as a real one, the hand-written PDF was tested, and the repo is public so real averages must not be in it.
 70. **A later session builds Milestone 1 from the written design, and the owner reviews it.** The owner writes the agent graph, the tools and the eval logic by hand, and Milestone 1 contains none of those. *Alternatives:* the owner writing the importer too. *Why:* the owner's choice. The importer is plumbing.
 71. **The two parsers are tested directly, as well as through `import_file`.** `parse_csv` takes the file's bytes and `parse_statement` takes the text `pdftotext` returns. Both are pure: no database. This changes the Milestone 1 test rule from four interfaces to six. *Alternatives:* testing parsing only through `import_file` (the agent's recommendation). *Why:* The owner's choice. A parsing failure then names the parser, and those tests need no database. The cost is that changing the shape of a parsed row breaks them.
+72. **The 10 MB upload cap is enforced by the upload route in Milestone 3, not by `import_file`.** Milestone 1 builds no size check. *Alternatives:* a size check inside `import_file` now. *Why:* the cap protects an upload endpoint, and in Milestone 1 the only caller is the command line, reading a file the owner chose.
 
 ## Open questions
 
