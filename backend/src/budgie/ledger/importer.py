@@ -3,19 +3,18 @@
 import hashlib
 from collections.abc import Sequence
 from datetime import date
-from typing import Literal
+from typing import Any
 
-import psycopg
-from psycopg.types.json import Jsonb
+from sqlalchemy import insert, select, update
+from sqlalchemy.orm import Session
 
 from budgie.ledger.chain import Gap, Row, find_gaps
 from budgie.ledger.errors import StatementRejected
 from budgie.ledger.export import parse_csv
 from budgie.ledger.pdf_text import pdf_text
 from budgie.ledger.statement import parse_statement
+from budgie.ledger.tables import Import, Source, Transaction
 from budgie.model import Model
-
-Source = Literal["csv", "statement"]
 
 # The share of a statement's rows that must match stored rows. This is what shows the
 # statement belongs to this account, with no account number stored (decision 33).
@@ -47,14 +46,18 @@ class _Stored(Model):
     enriched: bool
 
 
-def import_file(db: psycopg.Connection, account_id: int, data: bytes) -> ImportResult:
+def import_file(db: Session, account_id: int, data: bytes) -> ImportResult:
     """Take in one bank file. The whole file lands or none of it does.
+
+    On a session with no transaction open, the file is committed when it lands.
+    Inside the caller's transaction, it is a savepoint, and the caller commits.
+    A refused file is rolled back either way.
 
     An export imported a second time changes nothing. A statement imported a
     second time enriches the rows stored since (decision 78).
     """
     sha256 = hashlib.sha256(data).hexdigest()
-    with db.transaction():
+    with db.begin_nested() if db.in_transaction() else db.begin():
         stored = _stored_rows(db, account_id)
         earlier = _already_imported(db, account_id, sha256)
         if data.startswith(b"%PDF"):
@@ -67,7 +70,7 @@ def import_file(db: psycopg.Connection, account_id: int, data: bytes) -> ImportR
 
 
 def _import_export(
-    db: psycopg.Connection, account_id: int, sha256: str, data: bytes, stored: list[_Stored]
+    db: Session, account_id: int, sha256: str, data: bytes, stored: list[_Stored]
 ) -> ImportResult:
     """An export creates transactions: every row that claims no stored row is new."""
     rows = parse_csv(data)
@@ -90,19 +93,18 @@ def _import_export(
         gaps=find_gaps([*stored, *new_rows]),
     )
     import_id = _record_import(db, account_id, sha256, result)
-    with db.cursor() as cursor:
-        cursor.executemany(
-            "INSERT INTO transactions (account_id, posted_date, amount_cents, balance_cents,"
-            " description, created_by_import) VALUES (%s, %s, %s, %s, %s, %s)",
+    if new_rows:
+        db.execute(
+            insert(Transaction),
             [
-                (
-                    account_id,
-                    row.posted_date,
-                    row.amount_cents,
-                    row.balance_cents,
-                    row.description,
-                    import_id,
-                )
+                {
+                    "account_id": account_id,
+                    "posted_date": row.posted_date,
+                    "amount_cents": row.amount_cents,
+                    "balance_cents": row.balance_cents,
+                    "description": row.description,
+                    "created_by_import": import_id,
+                }
                 for row in new_rows
             ],
         )
@@ -110,7 +112,7 @@ def _import_export(
 
 
 def _import_statement(
-    db: psycopg.Connection,
+    db: Session,
     account_id: int,
     sha256: str,
     data: bytes,
@@ -163,24 +165,34 @@ def _import_statement(
         import_id = _record_statement_again(db, account_id, sha256, result)
     else:
         import_id = _record_import(db, account_id, sha256, result)
-    with db.cursor() as cursor:
-        cursor.executemany(
-            "UPDATE transactions SET purchase_date = %s, raw_description = %s,"
-            " enriched_by_import = %s WHERE id = %s",
+    if enriched:
+        db.execute(
+            update(Transaction),
             [
-                (row.purchase_date, row.raw_description, import_id, claimed.id)
+                {
+                    "id": claimed.id,
+                    "purchase_date": row.purchase_date,
+                    "raw_description": row.raw_description,
+                    "enriched_by_import": import_id,
+                }
                 for row, claimed in enriched
             ],
         )
     return result
 
 
-def _stored_rows(db: psycopg.Connection, account_id: int) -> list[_Stored]:
+def _stored_rows(db: Session, account_id: int) -> list[_Stored]:
+    """Every row stored for the account, in one query. Matching and the chain run on these."""
     rows = db.execute(
-        "SELECT id, posted_date, amount_cents, balance_cents, created_by_import,"
-        " enriched_by_import IS NOT NULL FROM transactions WHERE account_id = %s",
-        (account_id,),
-    ).fetchall()
+        select(
+            Transaction.id,
+            Transaction.posted_date,
+            Transaction.amount_cents,
+            Transaction.balance_cents,
+            Transaction.created_by_import,
+            Transaction.enriched_by_import.is_not(None),
+        ).where(Transaction.account_id == account_id)
+    ).all()
     return [
         _Stored(
             id=row_id,
@@ -237,92 +249,72 @@ def _claim(
     return claims
 
 
-def _already_imported(db: psycopg.Connection, account_id: int, sha256: str) -> ImportResult | None:
+def _already_imported(db: Session, account_id: int, sha256: str) -> ImportResult | None:
     """The result for a file whose hash is already recorded, or None if it is new.
 
     Importing an export again changes nothing, so nothing is new this time, and
     the rows it once added count as already stored.
     """
-    row = db.execute(
-        "SELECT source, first_date, last_date, rows_total, rows_new + rows_matched,"
-        " rows_unmatched, rows_ignored FROM imports WHERE account_id = %s AND sha256 = %s",
-        (account_id, sha256),
-    ).fetchone()
-    if row is None:
+    record = _find_import(db, account_id, sha256)
+    if record is None:
         return None
-    source, first_date, last_date, rows_total, rows_stored, rows_unmatched, rows_ignored = row
     return ImportResult(
-        source=source,
+        source=record.source,
         already_imported=True,
-        first_date=first_date,
-        last_date=last_date,
-        rows_total=rows_total,
+        first_date=record.first_date,
+        last_date=record.last_date,
+        rows_total=record.rows_total,
         rows_new=0,
-        rows_matched=rows_stored,
+        rows_matched=record.rows_new + record.rows_matched,
         rows_enriched=0,
-        rows_unmatched=rows_unmatched,
-        rows_ignored=rows_ignored,
+        rows_unmatched=record.rows_unmatched,
+        rows_ignored=record.rows_ignored,
         value_dates_ignored=0,
         gaps=[],
     )
 
 
-def _record_import(
-    db: psycopg.Connection, account_id: int, sha256: str, result: ImportResult
-) -> int:
-    row = db.execute(
-        "INSERT INTO imports (account_id, source, sha256, first_date, last_date, rows_total,"
-        " rows_new, rows_matched, rows_enriched, rows_unmatched, rows_ignored, gaps)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-        (
-            account_id,
-            result.source,
-            sha256,
-            result.first_date,
-            result.last_date,
-            result.rows_total,
-            result.rows_new,
-            result.rows_matched,
-            result.rows_enriched,
-            result.rows_unmatched,
-            result.rows_ignored,
-            _gaps_json(result.gaps),
-        ),
-    ).fetchone()
-    assert row is not None
-    import_id: int = row[0]
-    return import_id
+def _find_import(db: Session, account_id: int, sha256: str) -> Import | None:
+    return db.scalar(select(Import).where(Import.account_id == account_id, Import.sha256 == sha256))
 
 
-def _record_statement_again(
-    db: psycopg.Connection, account_id: int, sha256: str, result: ImportResult
-) -> int:
+def _record_import(db: Session, account_id: int, sha256: str, result: ImportResult) -> int:
+    record = Import(
+        account_id=account_id,
+        source=result.source,
+        sha256=sha256,
+        first_date=result.first_date,
+        last_date=result.last_date,
+        rows_total=result.rows_total,
+        rows_new=result.rows_new,
+        rows_matched=result.rows_matched,
+        rows_enriched=result.rows_enriched,
+        rows_unmatched=result.rows_unmatched,
+        rows_ignored=result.rows_ignored,
+        gaps=_gaps_json(result.gaps),
+    )
+    db.add(record)
+    db.flush()
+    return record.id
+
+
+def _record_statement_again(db: Session, account_id: int, sha256: str, result: ImportResult) -> int:
     """Bring a statement's one record up to date, and return its id.
 
     A file keeps one record however often it is imported. Its matched, unmatched
     and ignored counts become this run's. Its enriched count grows by this run's,
     so it holds every row the file has enriched.
     """
-    row = db.execute(
-        "UPDATE imports SET rows_matched = %s, rows_enriched = rows_enriched + %s,"
-        " rows_unmatched = %s, rows_ignored = %s, gaps = %s"
-        " WHERE account_id = %s AND sha256 = %s RETURNING id",
-        (
-            result.rows_matched,
-            result.rows_enriched,
-            result.rows_unmatched,
-            result.rows_ignored,
-            _gaps_json(result.gaps),
-            account_id,
-            sha256,
-        ),
-    ).fetchone()
-    assert row is not None
-    import_id: int = row[0]
-    return import_id
+    record = _find_import(db, account_id, sha256)
+    assert record is not None
+    record.rows_matched = result.rows_matched
+    record.rows_enriched += result.rows_enriched
+    record.rows_unmatched = result.rows_unmatched
+    record.rows_ignored = result.rows_ignored
+    record.gaps = _gaps_json(result.gaps)
+    db.flush()
+    return record.id
 
 
-def _gaps_json(gaps: Sequence[Gap]) -> Jsonb:
-    return Jsonb(
-        [{"after": gap.after.isoformat(), "before": gap.before.isoformat()} for gap in gaps]
-    )
+def _gaps_json(gaps: Sequence[Gap]) -> list[dict[str, Any]]:
+    return [gap.model_dump(mode="json") for gap in gaps]

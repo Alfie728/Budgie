@@ -28,6 +28,16 @@ make lint   # ruff and mypy
 
 `make test` starts Postgres if it is not running. GitHub runs the same checks on every push.
 
+## Change the schema
+
+The tables are SQLAlchemy mapped classes, and the migrations are Alembic's, in `backend/migrations/`. After changing a mapped class, draft the migration from it, inside `backend/`:
+
+```sh
+uv run alembic revision --autogenerate --rev-id 0002_<name> -m "<what it adds>"
+```
+
+Read the draft and correct it by hand, then run `make dev`. A test fails if the migrations and the mapped classes still differ.
+
 ## Try it with synthetic data
 
 ```sh

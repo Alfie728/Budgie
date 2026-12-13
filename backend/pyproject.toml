@@ -4,8 +4,10 @@ version = "0.1.0"
 description = "A personal finance agent for one person running their own copy."
 requires-python = ">=3.13"
 dependencies = [
+    "alembic>=1.20.1",
     "psycopg[binary]>=3.3.10",
     "pydantic>=2.14.4",
+    "sqlalchemy>=2.1.10",
 ]
 
 [project.scripts]
@@ -34,4 +36,17 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "migrations"]
+
+# For drafting a migration from the mapped classes, run in backend/:
+#   uv run alembic revision --autogenerate --rev-id 0002_<name> -m "<what it adds>"
+# Review the draft by hand. `budgie migrate` is what runs migrations.
+[tool.alembic]
+script_location = "%(here)s/migrations"
+file_template = "%%(rev)s"
+
+[[tool.alembic.post_write_hooks]]
+name = "ruff"
+type = "module"
+module = "ruff"
+options = "format REVISION_SCRIPT_FILENAME"

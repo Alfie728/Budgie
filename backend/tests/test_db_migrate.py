@@ -1,13 +1,21 @@
-from pathlib import Path
-
 import psycopg
-import pytest
+from alembic import command
+from alembic.config import Config
 
 from budgie import db
 
 
+def _migrate(url: str) -> list[str]:
+    """`db.migrate` on its own engine, as `budgie migrate` runs it."""
+    engine = db.engine(url)
+    try:
+        return db.migrate(engine)
+    finally:
+        engine.dispose()
+
+
 def _migration_record(conn: psycopg.Connection) -> list[tuple[object, ...]]:
-    return conn.execute("SELECT name, applied_at FROM schema_migrations ORDER BY name").fetchall()
+    return conn.execute("SELECT version_num FROM alembic_version").fetchall()
 
 
 def _tables(conn: psycopg.Connection) -> set[str]:
@@ -18,17 +26,18 @@ def _tables(conn: psycopg.Connection) -> set[str]:
 def test_running_the_migrations_twice_changes_nothing_the_second_time(
     empty_database_url: str,
 ) -> None:
-    with db.connect(empty_database_url) as conn:
-        first = db.migrate(conn)
+    first = _migrate(empty_database_url)
+    with psycopg.connect(empty_database_url) as conn:
         record, tables = _migration_record(conn), _tables(conn)
 
-        second = db.migrate(conn)
+    second = _migrate(empty_database_url)
 
-        assert first == ["0001_ledger"]
-        assert second == []
-        assert _migration_record(conn) == record
+    assert first == ["0001_ledger"]
+    assert second == []
+    with psycopg.connect(empty_database_url) as conn:
+        assert _migration_record(conn) == record == [("0001_ledger",)]
         assert _tables(conn) == tables
-        assert tables == {"schema_migrations", "accounts", "imports", "transactions"}
+    assert tables == {"alembic_version", "accounts", "imports", "transactions"}
 
 
 def _columns(conn: psycopg.Connection, table: str) -> set[str]:
@@ -55,10 +64,10 @@ def _indexes(conn: psycopg.Connection, table: str) -> list[tuple[list[str], bool
 
 
 def test_migration_0001_creates_the_three_ledger_tables_with_their_columns(
-    conn: psycopg.Connection,
+    reader: psycopg.Connection,
 ) -> None:
-    assert _columns(conn, "accounts") == {"id", "name", "created_at"}
-    assert _columns(conn, "imports") == {
+    assert _columns(reader, "accounts") == {"id", "name", "created_at"}
+    assert _columns(reader, "imports") == {
         "id",
         "account_id",
         "source",
@@ -74,7 +83,7 @@ def test_migration_0001_creates_the_three_ledger_tables_with_their_columns(
         "gaps",
         "created_at",
     }
-    assert _columns(conn, "transactions") == {
+    assert _columns(reader, "transactions") == {
         "id",
         "account_id",
         "posted_date",
@@ -90,69 +99,95 @@ def test_migration_0001_creates_the_three_ledger_tables_with_their_columns(
 
 
 def test_transactions_are_indexed_for_matching_and_by_posted_date(
-    conn: psycopg.Connection,
+    reader: psycopg.Connection,
 ) -> None:
-    indexes = _indexes(conn, "transactions")
+    indexes = _indexes(reader, "transactions")
 
     # Not unique: two real rows can share an amount and a balance (decision 63).
     assert (["account_id", "amount_cents", "balance_cents"], False) in indexes
     assert (["account_id", "posted_date"], False) in indexes
 
 
-def test_a_file_hash_is_unique_per_account(conn: psycopg.Connection) -> None:
-    assert (["account_id", "sha256"], True) in _indexes(conn, "imports")
+def test_a_file_hash_is_unique_per_account(reader: psycopg.Connection) -> None:
+    assert (["account_id", "sha256"], True) in _indexes(reader, "imports")
 
 
 def test_a_test_starts_with_a_new_account_that_has_no_rows(
-    conn: psycopg.Connection, account_id: int
+    reader: psycopg.Connection, account_id: int
 ) -> None:
-    transactions = conn.execute(
+    transactions = reader.execute(
         "SELECT count(*) FROM transactions WHERE account_id = %s", (account_id,)
     ).fetchone()
-    imports = conn.execute(
+    imports = reader.execute(
         "SELECT count(*) FROM imports WHERE account_id = %s", (account_id,)
     ).fetchone()
 
     assert (transactions, imports) == ((0,), (0,))
 
 
-def test_migrations_run_in_numbered_order_and_each_is_recorded(
-    empty_database_url: str, tmp_path: Path
+# Alembic's record of which migrations ran, which `0001_ledger.sql` never made.
+_BOOKKEEPING = ["alembic_version"]
+
+
+def _schema(conn: psycopg.Connection) -> dict[str, list[tuple[object, ...]]]:
+    """Every column, constraint and index in the public schema, as Postgres describes them."""
+    columns = conn.execute(
+        "SELECT c.relname, a.attnum, a.attname, format_type(a.atttypid, a.atttypmod),"
+        " a.attnotnull, a.attidentity, pg_get_expr(d.adbin, d.adrelid)"
+        " FROM pg_attribute a"
+        " JOIN pg_class c ON c.oid = a.attrelid"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum"
+        " WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0"
+        " AND NOT a.attisdropped AND c.relname::text <> ALL (%s)"
+        " ORDER BY c.relname, a.attnum",
+        (_BOOKKEEPING,),
+    ).fetchall()
+    constraints = conn.execute(
+        "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid)"
+        " FROM pg_constraint WHERE connamespace = 'public'::regnamespace"
+        " AND conrelid::regclass::text <> ALL (%s)"
+        " ORDER BY 1, 2",
+        (_BOOKKEEPING,),
+    ).fetchall()
+    indexes = conn.execute(
+        "SELECT tablename, indexname, indexdef FROM pg_indexes"
+        " WHERE schemaname = 'public' AND tablename::text <> ALL (%s) ORDER BY 1, 2",
+        (_BOOKKEEPING,),
+    ).fetchall()
+    return {"columns": columns, "constraints": constraints, "indexes": indexes}
+
+
+def test_the_alembic_migration_creates_the_same_schema_as_the_old_0001_ledger_sql(
+    empty_database_url: str, old_sql_database_url: str
 ) -> None:
-    (tmp_path / "0002_add_colour.sql").write_text("ALTER TABLE things ADD COLUMN colour text;")
-    (tmp_path / "0010_add_size.sql").write_text("ALTER TABLE things ADD COLUMN size integer;")
-    (tmp_path / "0001_things.sql").write_text("CREATE TABLE things (id integer);")
+    with psycopg.connect(old_sql_database_url) as conn:
+        old = _schema(conn)
 
-    with db.connect(empty_database_url) as conn:
-        ran = db.migrate(conn, tmp_path)
+    _migrate(empty_database_url)
+    with psycopg.connect(empty_database_url) as conn:
+        new = _schema(conn)
 
-        assert ran == ["0001_things", "0002_add_colour", "0010_add_size"]
-        assert [name for name, _ in _migration_record(conn)] == ran
-        assert _columns(conn, "things") == {"id", "colour", "size"}
-
-
-def test_a_migration_added_later_runs_alone(empty_database_url: str, tmp_path: Path) -> None:
-    (tmp_path / "0001_things.sql").write_text("CREATE TABLE things (id integer);")
-
-    with db.connect(empty_database_url) as conn:
-        db.migrate(conn, tmp_path)
-        (tmp_path / "0002_add_colour.sql").write_text("ALTER TABLE things ADD COLUMN colour text;")
-
-        assert db.migrate(conn, tmp_path) == ["0002_add_colour"]
-        assert _columns(conn, "things") == {"id", "colour"}
+    assert len(old["columns"]) == 3 + 14 + 11
+    assert new == old
 
 
-def test_a_migration_that_fails_leaves_nothing_behind_and_the_ones_before_it_stay(
-    empty_database_url: str, tmp_path: Path
+def _alembic_check(url: str) -> None:
+    """`alembic check`: raises if the mapped classes and the database differ."""
+    engine = db.engine(url)
+    try:
+        with engine.connect() as connection:
+            config = Config()
+            config.set_main_option("script_location", str(db.MIGRATIONS_DIR))
+            config.attributes["connection"] = connection
+            command.check(config)
+    finally:
+        engine.dispose()
+
+
+def test_alembic_finds_no_difference_between_the_mapped_classes_and_the_migrations(
+    empty_database_url: str,
 ) -> None:
-    (tmp_path / "0001_things.sql").write_text("CREATE TABLE things (id integer);")
-    (tmp_path / "0002_broken.sql").write_text(
-        "CREATE TABLE half_made (id integer); SELECT * FROM no_such_table;"
-    )
+    _migrate(empty_database_url)
 
-    with pytest.raises(psycopg.Error), db.connect(empty_database_url) as conn:
-        db.migrate(conn, tmp_path)
-
-    with db.connect(empty_database_url) as conn:
-        assert _tables(conn) == {"schema_migrations", "things"}
-        assert [name for name, _ in _migration_record(conn)] == ["0001_things"]
+    _alembic_check(empty_database_url)
