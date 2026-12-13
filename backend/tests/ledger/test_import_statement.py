@@ -14,6 +14,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from sqlalchemy.orm import Session
 
 from budgie.ledger import PdftotextMissing, StatementRejected, UnrecognisedFile, import_file
 from budgie.synth.pdf import write_pdf
@@ -68,12 +69,12 @@ FIXTURE_ENRICHED: list[Enriched] = [
 
 
 def test_importing_the_statement_fills_the_purchase_date_and_raw_description_and_adds_no_rows(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
     before = exported_columns(reader, account_id)
 
-    result = import_file(conn, account_id, pdf_of(STATEMENT))
+    result = import_file(session, account_id, pdf_of(STATEMENT))
 
     assert result.source == "statement"
     assert result.already_imported is False
@@ -87,14 +88,14 @@ def test_importing_the_statement_fills_the_purchase_date_and_raw_description_and
 
 
 def test_a_statement_row_dated_one_day_away_from_its_stored_row_still_matches(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
     # The export posts the tea on 8 December. This statement prints it on the 7th.
     a_day_earlier = STATEMENT.replace("     08 Dec SQ *EXAMPLE TEA", "     07 Dec SQ *EXAMPLE TEA")
     assert a_day_earlier != STATEMENT
 
-    result = import_file(conn, account_id, pdf_of(a_day_earlier))
+    result = import_file(session, account_id, pdf_of(a_day_earlier))
 
     assert (result.rows_total, result.rows_enriched, result.rows_unmatched) == (12, 12, 0)
     # The stored row keeps its own posted date and gains the statement's detail.
@@ -118,13 +119,13 @@ def statement_row(day: str, lines: list[str], amount: str, balance: str) -> str:
 
 
 def test_a_statement_row_claims_the_stored_row_nearest_in_date(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     # The balance returns to $110 two days apart: +$10 on the 19th, -$10 on the 20th,
     # +$10 on the 21st. The 19th is stored first, so it is the first row a search finds.
-    import_file(conn, account_id, HEADER + b'"19/01/2027","Transfer From A Friend","10","110"\n')
+    import_file(session, account_id, HEADER + b'"19/01/2027","Transfer From A Friend","10","110"\n')
     import_file(
-        conn,
+        session,
         account_id,
         HEADER
         + b'"21/01/2027","Transfer From A Friend","10","110"\n'
@@ -140,7 +141,7 @@ def test_a_statement_row_claims_the_stored_row_nearest_in_date(
         + balance_line("21 Jan 2027", "CLOSING", "110.00 CR")
     )
 
-    result = import_file(conn, account_id, pdf_of(statement))
+    result = import_file(session, account_id, pdf_of(statement))
 
     assert (result.rows_total, result.rows_enriched) == (2, 2)
     assert enriched_columns(reader, account_id) == [
@@ -168,13 +169,13 @@ ANOTHER_ACCOUNT = (
 
 
 def test_a_statement_from_a_different_account_is_rejected_and_nothing_changes(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
     before = enriched_columns(reader, account_id)
 
     with pytest.raises(StatementRejected) as rejected:
-        import_file(conn, account_id, pdf_of(ANOTHER_ACCOUNT))
+        import_file(session, account_id, pdf_of(ANOTHER_ACCOUNT))
 
     assert "95%" in rejected.value.reason
     assert enriched_columns(reader, account_id) == before
@@ -189,12 +190,12 @@ def export_rows_dated(*days: int) -> bytes:
 
 
 def test_statement_rows_outside_the_stored_date_range_are_counted_as_ignored(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     # The export starts on 4 December. The statement's first three rows are older.
-    import_file(conn, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
+    import_file(session, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
 
-    result = import_file(conn, account_id, pdf_of(STATEMENT))
+    result = import_file(session, account_id, pdf_of(STATEMENT))
 
     assert (result.first_date, result.last_date) == (date(2026, 12, 1), date(2026, 12, 12))
     assert (result.rows_total, result.rows_new, result.rows_matched) == (12, 0, 9)
@@ -208,14 +209,14 @@ def test_statement_rows_outside_the_stored_date_range_are_counted_as_ignored(
     ids=["nothing stored yet", "an export from another month"],
 )
 def test_a_statement_with_no_row_inside_the_stored_date_range_is_rejected(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int, export: bytes | None
+    session: Session, reader: psycopg.Connection, account_id: int, export: bytes | None
 ) -> None:
     if export is not None:
-        import_file(conn, account_id, export)
+        import_file(session, account_id, export)
     imports_before = import_count(reader, account_id)
 
     with pytest.raises(StatementRejected) as rejected:
-        import_file(conn, account_id, pdf_of(STATEMENT))
+        import_file(session, account_id, pdf_of(STATEMENT))
 
     assert "Import the export" in rejected.value.reason
     assert import_count(reader, account_id) == imports_before
@@ -254,12 +255,12 @@ def twenty_days(without: tuple[int, ...] = ()) -> tuple[bytes, str]:
 
 
 def test_a_statement_is_accepted_when_95_percent_of_its_rows_match_and_the_rest_are_left_out(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     export, statement = twenty_days(without=(10,))
-    import_file(conn, account_id, export)
+    import_file(session, account_id, export)
 
-    result = import_file(conn, account_id, pdf_of(statement))
+    result = import_file(session, account_id, pdf_of(statement))
 
     # 19 of 20 is 95%.
     assert (result.rows_total, result.rows_new, result.rows_matched) == (20, 0, 19)
@@ -271,14 +272,14 @@ def test_a_statement_is_accepted_when_95_percent_of_its_rows_match_and_the_rest_
 
 
 def test_a_statement_is_rejected_when_fewer_than_95_percent_of_its_rows_match(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     export, statement = twenty_days(without=(10, 11))
-    import_file(conn, account_id, export)
+    import_file(session, account_id, export)
 
     # 18 of 20 is 90%.
     with pytest.raises(StatementRejected) as rejected:
-        import_file(conn, account_id, pdf_of(statement))
+        import_file(session, account_id, pdf_of(statement))
 
     assert "95%" in rejected.value.reason
     assert import_count(reader, account_id) == 1
@@ -339,11 +340,11 @@ def everything_stored(reader: psycopg.Connection) -> str:
 
 
 def test_page_header_lines_inside_a_row_stay_out_of_the_database(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, export_rows_dated(1, 2, 3))
+    import_file(session, account_id, export_rows_dated(1, 2, 3))
 
-    result = import_file(conn, account_id, pdf_of(across_a_page_break()))
+    result = import_file(session, account_id, pdf_of(across_a_page_break()))
 
     assert (result.rows_total, result.rows_enriched) == (2, 2)
     assert enriched_columns(reader, account_id) == [
@@ -358,10 +359,10 @@ def test_page_header_lines_inside_a_row_stay_out_of_the_database(
 
 
 def test_an_account_number_inside_a_raw_description_is_masked_before_saving(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     import_file(
-        conn,
+        session,
         account_id,
         HEADER
         + b'"20/01/2027","Direct Credit 000003 Example Pty Ltd","5","95"\n'
@@ -382,7 +383,7 @@ def test_an_account_number_inside_a_raw_description_is_masked_before_saving(
         + balance_line("20 Jan 2027", "CLOSING", "95.00 CR")
     )
 
-    import_file(conn, account_id, pdf_of(statement))
+    import_file(session, account_id, pdf_of(statement))
 
     assert [row[3] for row in enriched_columns(reader, account_id)] == [
         "Transfer To xx xxxx xxxxxxxx NetBank savings",
@@ -392,7 +393,7 @@ def test_an_account_number_inside_a_raw_description_is_masked_before_saving(
 
 
 def test_the_pdf_goes_through_pdftotext_in_memory_and_nothing_is_written_to_disk(
-    conn: psycopg.Connection,
+    session: Session,
     account_id: int,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -412,9 +413,9 @@ def test_the_pdf_goes_through_pdftotext_in_memory_and_nothing_is_written_to_disk
     monkeypatch.chdir(working)
     monkeypatch.setenv("TMPDIR", str(temporary))
     monkeypatch.setattr(tempfile, "tempdir", None)
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
 
-    result = import_file(conn, account_id, pdf_of(STATEMENT))
+    result = import_file(session, account_id, pdf_of(STATEMENT))
 
     assert result.rows_enriched == 12
     # A dash for the input and a dash for the output: the PDF arrives on standard
@@ -425,15 +426,15 @@ def test_the_pdf_goes_through_pdftotext_in_memory_and_nothing_is_written_to_disk
 
 
 def test_a_second_statement_covering_the_same_rows_writes_the_same_values_again(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, EXPORT)
-    import_file(conn, account_id, pdf_of(STATEMENT))
+    import_file(session, account_id, EXPORT)
+    import_file(session, account_id, pdf_of(STATEMENT))
     # The same rows printed in another statement, so the file is not the same file.
     reissued = STATEMENT.replace("Statement 9 ", "Statement 10")
     assert reissued != STATEMENT
 
-    result = import_file(conn, account_id, pdf_of(reissued))
+    result = import_file(session, account_id, pdf_of(reissued))
 
     assert result.already_imported is False
     assert (result.rows_total, result.rows_matched, result.rows_enriched) == (12, 12, 12)
@@ -442,12 +443,12 @@ def test_a_second_statement_covering_the_same_rows_writes_the_same_values_again(
 
 
 def test_importing_the_same_statement_file_again_changes_nothing_and_says_so(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, EXPORT)
-    import_file(conn, account_id, pdf_of(STATEMENT))
+    import_file(session, account_id, EXPORT)
+    import_file(session, account_id, pdf_of(STATEMENT))
 
-    again = import_file(conn, account_id, pdf_of(STATEMENT))
+    again = import_file(session, account_id, pdf_of(STATEMENT))
 
     assert again.source == "statement"
     assert again.already_imported is True
@@ -459,14 +460,14 @@ def test_importing_the_same_statement_file_again_changes_nothing_and_says_so(
 
 
 def test_a_value_date_outside_the_window_is_counted_and_its_row_is_still_enriched(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
     # The grocer row posts on 1 December. A purchase a year earlier is not believed.
     odd = STATEMENT.replace("Value Date 28/11/2026", "Value Date 28/11/2025")
     assert odd != STATEMENT
 
-    result = import_file(conn, account_id, pdf_of(odd))
+    result = import_file(session, account_id, pdf_of(odd))
 
     assert (result.rows_enriched, result.value_dates_ignored) == (12, 1)
     (posted, balance, _, raw_description) = FIXTURE_ENRICHED[0]
@@ -496,17 +497,17 @@ def enriched_by(reader: psycopg.Connection, account_id: int) -> list[object]:
 
 
 def test_the_same_statement_again_enriches_the_rows_stored_since_it_was_first_imported(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     # The first export starts on 4 December, so the statement's first three rows are ignored.
-    import_file(conn, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
+    import_file(session, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
     statement = pdf_of(STATEMENT)
-    import_file(conn, account_id, statement)
+    import_file(session, account_id, statement)
     assert enriched_columns(reader, account_id) == FIXTURE_ENRICHED[3:]
     # A later export brings in the three older rows.
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
 
-    again = import_file(conn, account_id, statement)
+    again = import_file(session, account_id, statement)
 
     assert again.already_imported is True
     assert (again.rows_total, again.rows_new, again.rows_matched) == (12, 0, 12)
@@ -521,17 +522,17 @@ def test_the_same_statement_again_enriches_the_rows_stored_since_it_was_first_im
 
 
 def test_the_same_statement_again_leaves_rows_another_statement_enriched_as_they_are(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
+    import_file(session, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
     statement = pdf_of(STATEMENT)
-    import_file(conn, account_id, statement)
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, statement)
+    import_file(session, account_id, EXPORT)
     # The same rows printed in another statement reach the three older rows first.
-    import_file(conn, account_id, pdf_of(STATEMENT.replace("Statement 9 ", "Statement 10")))
+    import_file(session, account_id, pdf_of(STATEMENT.replace("Statement 9 ", "Statement 10")))
     (_, (reissued_import, *_)) = statement_records(reader, account_id)
 
-    again = import_file(conn, account_id, statement)
+    again = import_file(session, account_id, statement)
 
     assert (again.already_imported, again.rows_matched, again.rows_enriched) == (True, 12, 0)
     assert enriched_by(reader, account_id) == [reissued_import] * 12
@@ -540,19 +541,19 @@ def test_the_same_statement_again_leaves_rows_another_statement_enriched_as_they
 
 
 def test_the_same_statement_again_must_still_match_95_percent_of_its_rows(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
+    import_file(session, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
     statement = pdf_of(STATEMENT)
-    import_file(conn, account_id, statement)
+    import_file(session, account_id, statement)
     # An export of some other history now reaches back to 1 December, so the statement's
     # first three rows are inside the stored dates and match nothing.
-    import_file(conn, account_id, HEADER + b'"01/12/2026","Example Kiosk","-3","97"\n')
+    import_file(session, account_id, HEADER + b'"01/12/2026","Example Kiosk","-3","97"\n')
     before = enriched_columns(reader, account_id)
     records_before = statement_records(reader, account_id)
 
     with pytest.raises(StatementRejected) as rejected:
-        import_file(conn, account_id, statement)
+        import_file(session, account_id, statement)
 
     assert "95%" in rejected.value.reason
     assert enriched_columns(reader, account_id) == before
@@ -560,12 +561,12 @@ def test_the_same_statement_again_must_still_match_95_percent_of_its_rows(
 
 
 def test_a_statement_import_is_recorded_by_its_hash_dates_and_counts(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
-    import_file(conn, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
+    import_file(session, account_id, export_rows_dated(4, 5, 8, 9, 10, 11, 12))
     statement = pdf_of(STATEMENT)
 
-    import_file(conn, account_id, statement)
+    import_file(session, account_id, statement)
 
     record = reader.execute(
         "SELECT id, source, sha256, first_date, last_date, rows_total, rows_new, rows_matched,"
@@ -608,40 +609,40 @@ LETTER = """\
     ids=["a letter", "a blank page", "a broken PDF"],
 )
 def test_a_pdf_that_is_not_a_statement_is_rejected_and_nothing_is_saved(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int, data: bytes
+    session: Session, reader: psycopg.Connection, account_id: int, data: bytes
 ) -> None:
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
 
     with pytest.raises(UnrecognisedFile):
-        import_file(conn, account_id, data)
+        import_file(session, account_id, data)
 
     assert import_count(reader, account_id) == 1
     assert [row[2:] for row in enriched_columns(reader, account_id)] == [(None, None)] * 12
 
 
 def test_without_pdftotext_installed_a_statement_import_says_what_is_missing(
-    conn: psycopg.Connection,
+    session: Session,
     reader: psycopg.Connection,
     account_id: int,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import_file(conn, account_id, EXPORT)
+    import_file(session, account_id, EXPORT)
     statement = pdf_of(STATEMENT)
     monkeypatch.setenv("PATH", str(tmp_path))  # an empty folder, so no pdftotext is found
 
     with pytest.raises(PdftotextMissing) as missing:
-        import_file(conn, account_id, statement)
+        import_file(session, account_id, statement)
 
     assert "pdftotext" in str(missing.value)
     assert import_count(reader, account_id) == 1
 
 
 def test_a_figure_printed_after_the_account_number_is_not_taken_as_part_of_it(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     import_file(
-        conn, account_id, HEADER + b'"19/01/2027","Direct Debit 000001 Example Gym","-10","90"\n'
+        session, account_id, HEADER + b'"19/01/2027","Direct Debit 000001 Example Gym","-10","90"\n'
     )
     # The period is printed on the same line as the account number, after a gap.
     statement = (
@@ -654,7 +655,7 @@ def test_a_figure_printed_after_the_account_number_is_not_taken_as_part_of_it(
         + balance_line("20 Jan 2027", "CLOSING", "90.00 CR")
     )
 
-    import_file(conn, account_id, pdf_of(statement))
+    import_file(session, account_id, pdf_of(statement))
 
     assert [row[3] for row in enriched_columns(reader, account_id)] == [
         "Direct Debit 000001 EXAMPLE GYM Ref 110011"
@@ -671,10 +672,10 @@ def test_a_figure_printed_after_the_account_number_is_not_taken_as_part_of_it(
     ids=["a wider gap inside the number", "lower case", "the period one space after it"],
 )
 def test_the_account_number_is_masked_however_the_header_spaces_it(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int, header_line: str
+    session: Session, reader: psycopg.Connection, account_id: int, header_line: str
 ) -> None:
     import_file(
-        conn, account_id, HEADER + b'"19/01/2027","Transfer To Savings NetBank","-10","90"\n'
+        session, account_id, HEADER + b'"19/01/2027","Transfer To Savings NetBank","-10","90"\n'
     )
     statement = (
         header_line
@@ -686,7 +687,7 @@ def test_the_account_number_is_masked_however_the_header_spaces_it(
         + balance_line("20 Jan 2027", "CLOSING", "90.00 CR")
     )
 
-    import_file(conn, account_id, pdf_of(statement))
+    import_file(session, account_id, pdf_of(statement))
 
     # The postcode shares four digits with the number and is left alone.
     assert [row[3] for row in enriched_columns(reader, account_id)] == [
@@ -714,10 +715,10 @@ TWIN_DAY = HEADER + CAFE_Y_LINE + REFUND_LINE + CAFE_X_LINE + KIOSK_LINE
     ids=["both in one export", "one in each of two exports"],
 )
 def test_two_stored_rows_alike_in_date_amount_and_balance_each_get_their_own_detail(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int, exports: list[bytes]
+    session: Session, reader: psycopg.Connection, account_id: int, exports: list[bytes]
 ) -> None:
     for export in exports:
-        import_file(conn, account_id, export)
+        import_file(session, account_id, export)
     # A statement lists the oldest row first.
     statement = (
         HEADING
@@ -733,7 +734,7 @@ def test_two_stored_rows_alike_in_date_amount_and_balance_each_get_their_own_det
         + balance_line("20 Jan 2027", "CLOSING", "90.00 CR")
     )
 
-    result = import_file(conn, account_id, pdf_of(statement))
+    result = import_file(session, account_id, pdf_of(statement))
 
     assert (result.rows_total, result.rows_enriched) == (4, 4)
     cafes = reader.execute(

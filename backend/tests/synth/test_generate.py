@@ -14,6 +14,7 @@ from itertools import pairwise
 
 import psycopg
 import pytest
+from sqlalchemy.orm import Session
 
 from budgie.ledger import import_file, parse_csv
 from budgie.synth import RealProfileRefused, TrueEvent, generate
@@ -99,17 +100,17 @@ def as_stored(events: list[TrueEvent]) -> list[Stored]:
 
 
 def test_a_generated_export_and_its_statements_import_with_every_card_purchase_enriched(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     generated = generate(seed=SEED, profile="synthetic")
 
-    exported = import_file(conn, account_id, generated.export)
+    exported = import_file(session, account_id, generated.export)
     assert exported.rows_new == exported.rows_total == len(generated.answer_key)
     assert exported.gaps == []
 
     assert len(generated.statements) == 24  # one a month for two years
     for statement in generated.statements:
-        result = import_file(conn, account_id, statement.pdf)
+        result = import_file(session, account_id, statement.pdf)
         assert result.source == "statement"
         assert result.rows_enriched == result.rows_total > 0
         assert (result.rows_unmatched, result.rows_ignored, result.value_dates_ignored) == (0, 0, 0)
@@ -177,13 +178,13 @@ def test_an_as_of_date_gives_the_files_a_user_would_have_that_day() -> None:
 
 
 def test_exports_for_successive_mondays_overlap_and_import_with_no_duplicates(
-    conn: psycopg.Connection, reader: psycopg.Connection, account_id: int
+    session: Session, reader: psycopg.Connection, account_id: int
 ) -> None:
     first = generate(seed=SEED, as_of=date(2026, 3, 2), profile="synthetic").export
     second = generate(seed=SEED, as_of=date(2026, 3, 9), profile="synthetic")
 
-    import_file(conn, account_id, first)
-    result = import_file(conn, account_id, second.export)
+    import_file(session, account_id, first)
+    result = import_file(session, account_id, second.export)
 
     assert result.rows_matched == len(parse_csv(first))
     assert result.rows_new == result.rows_total - result.rows_matched > 0

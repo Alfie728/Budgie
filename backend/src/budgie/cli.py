@@ -6,9 +6,12 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
-import psycopg
+from psycopg.errors import UndefinedTable
+from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.orm import Session
 
-from budgie import config, db, synth
+from budgie import accounts, config, db, synth
 from budgie.ledger import (
     ImportResult,
     InvalidFile,
@@ -52,17 +55,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "synth":
         return _synth(settings, args.out, args.seed, args.as_of)
+    engine = db.engine(settings.database_url)
     try:
-        with db.connect(settings.database_url) as conn:
-            if args.command == "migrate":
-                return _migrate(conn, settings)
-            return _import(conn, settings, args.path)
-    except psycopg.OperationalError as error:
-        return _fail(f"cannot reach the {settings.profile} database: {error}")
-    except psycopg.errors.UndefinedTable:
+        if args.command == "migrate":
+            return _migrate(engine, settings)
+        with Session(engine) as session:
+            return _import(session, settings, args.path)
+    # SQLAlchemy's own message carries the statement and its values, which can be a
+    # row's, so only the driver's message is shown.
+    except OperationalError as error:
+        return _fail(f"cannot reach the {settings.profile} database: {error.orig}")
+    except ProgrammingError as error:
+        if not isinstance(error.orig, UndefinedTable):
+            raise
         return _fail(
             f"the {settings.profile} database has no tables yet. Run the migrations first."
         )
+    finally:
+        engine.dispose()
 
 
 def _synth(settings: config.Settings, out: Path, seed: int, as_of: date) -> int:
@@ -82,14 +92,14 @@ def _synth(settings: config.Settings, out: Path, seed: int, as_of: date) -> int:
     return 0
 
 
-def _migrate(conn: psycopg.Connection, settings: config.Settings) -> int:
-    for name in db.migrate(conn):
+def _migrate(engine: Engine, settings: config.Settings) -> int:
+    for name in db.migrate(engine):
         print(f"Ran {name}")
     print(f"The {settings.profile} database is up to date.")
     return 0
 
 
-def _import(conn: psycopg.Connection, settings: config.Settings, path: Path) -> int:
+def _import(session: Session, settings: config.Settings, path: Path) -> int:
     """Import a file, or every bank file in a folder: exports first, then statements.
 
     Prints counts only: never a transaction, never a file's name, which can carry
@@ -101,7 +111,7 @@ def _import(conn: psycopg.Connection, settings: config.Settings, path: Path) -> 
             data = path.read_bytes()
         except OSError as error:
             return _fail(f"cannot read the file: {error.strerror}")
-        return _import_one(conn, settings, data)
+        return _import_one(session, settings, data)
 
     try:
         files = sorted(p for p in path.iterdir() if p.is_file() and not p.name.startswith("."))
@@ -115,7 +125,7 @@ def _import(conn: psycopg.Connection, settings: config.Settings, path: Path) -> 
     imported = skipped = 0
     for number, data in enumerate(contents, start=1):
         print(f"File {number} of {len(contents)}:")
-        status = _import_one(conn, settings, data, skip_unrecognised=True)
+        status = _import_one(session, settings, data, skip_unrecognised=True)
         if status == _SKIPPED:
             skipped += 1
         elif status != 0:
@@ -134,25 +144,25 @@ _SKIPPED = -1
 
 
 def _import_one(
-    conn: psycopg.Connection,
+    session: Session,
     settings: config.Settings,
     data: bytes,
     *,
     skip_unrecognised: bool = False,
 ) -> int:
     try:
-        result = import_file(conn, _the_account(conn), data)
+        result = import_file(session, accounts.the_account(session), data)
     except UnrecognisedFile as error:
-        conn.rollback()
+        session.rollback()
         if skip_unrecognised:
             print("Skipped: not a NetBank export or a statement PDF.")
             return _SKIPPED
         return _fail(str(error))
     except (InvalidFile, StatementRejected, PdftotextMissing) as error:
-        conn.rollback()
+        session.rollback()
         return _fail(str(error))
     # Each file lands on its own, so a later file refused in a folder leaves this one stored.
-    conn.commit()
+    session.commit()
 
     kind = "an export" if result.source == "csv" else "a statement"
     if result.already_imported:
@@ -165,18 +175,6 @@ def _import_one(
         print(f"Imported {kind} on the {settings.profile} profile.")
     _print_counts(result)
     return 0
-
-
-def _the_account(conn: psycopg.Connection) -> int:
-    """The installation's one account, created the first time it is needed."""
-    row = conn.execute("SELECT id FROM accounts ORDER BY id LIMIT 1").fetchone()
-    if row is None:
-        row = conn.execute(
-            "INSERT INTO accounts (name) VALUES ('Everyday account') RETURNING id"
-        ).fetchone()
-    assert row is not None
-    account_id: int = row[0]
-    return account_id
 
 
 def _print_counts(result: ImportResult) -> None:
