@@ -1,20 +1,76 @@
-"""The profile switch. Settings come from the environment, with no settings library."""
+"""The profile switch. Settings come from the environment only (decision 87).
+
+`pydantic-settings` reads them and never opens `.env`: `make` passes `.env` in,
+so a plain `make` command still ignores a profile line there. The rules of
+decision 68 stand: the profile defaults to synthetic, a blank setting counts as
+not set, and the real profile refuses to start without its address.
+"""
 
 import os
 from collections.abc import Mapping
 from typing import Literal
 
-from budgie.model import Model
+from pydantic import Field, SecretStr, ValidationError
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+from pydantic_settings.sources.utils import parse_env_vars
 
 Profile = Literal["synthetic", "real"]
 
 _COMPOSE_SERVER = "postgresql://budgie:budgie@localhost:5433"
 
 
-class Settings(Model):
-    profile: Profile
-    database_url: str
-    test_database_url: str
+class Settings(BaseSettings):
+    """The four BUDGIE_ settings, one typed field each.
+
+    Each is read under its exact upper-case name only. `make` overrides
+    BUDGIE_PROFILE, so a `budgie_profile` line in `.env` must not count.
+
+    The database addresses can carry a password, so they print as asterisks
+    (decision 97). `get_secret_value()` gives the address itself.
+    """
+
+    model_config = SettingsConfigDict(
+        case_sensitive=True,
+        env_ignore_empty=True,
+        hide_input_in_errors=True,
+        strict=True,
+        frozen=True,
+        extra="forbid",
+    )
+
+    profile: Profile = Field("synthetic", validation_alias="BUDGIE_PROFILE")
+    database_url_synthetic: SecretStr = Field(
+        SecretStr(f"{_COMPOSE_SERVER}/budgie_synthetic"),
+        validation_alias="BUDGIE_DATABASE_URL_SYNTHETIC",
+    )
+    database_url_real: SecretStr | None = Field(None, validation_alias="BUDGIE_DATABASE_URL_REAL")
+    test_database_url: SecretStr = Field(
+        SecretStr(f"{_COMPOSE_SERVER}/postgres"), validation_alias="BUDGIE_TEST_DATABASE_URL"
+    )
+
+    @property
+    def database_url(self) -> SecretStr:
+        """The address of this profile's database. `load` makes sure the real one is set."""
+        if self.profile == "real" and self.database_url_real is not None:
+            return self.database_url_real
+        return self.database_url_synthetic
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Only what `load` passes in: never `.env`, a secrets folder or `os.environ` directly."""
+        return (init_settings,)
 
 
 class ConfigError(Exception):
@@ -22,25 +78,41 @@ class ConfigError(Exception):
 
 
 def load(environ: Mapping[str, str] = os.environ) -> Settings:
-    """Read the four BUDGIE_ settings. A setting left blank counts as not set."""
-    profile = environ.get("BUDGIE_PROFILE") or "synthetic"
-    test_database_url = environ.get("BUDGIE_TEST_DATABASE_URL") or f"{_COMPOSE_SERVER}/postgres"
-
-    if profile == "synthetic":
-        database_url = (
-            environ.get("BUDGIE_DATABASE_URL_SYNTHETIC") or f"{_COMPOSE_SERVER}/budgie_synthetic"
+    """Read the four BUDGIE_ settings from `environ`. A setting left blank counts as not set."""
+    values = _Environment(Settings, environ)()
+    try:
+        settings = Settings(**values)
+    except ValidationError as error:
+        # Every address is text and any text is accepted, so only the profile can fail.
+        if [problem["loc"] for problem in error.errors()] != [("BUDGIE_PROFILE",)]:
+            raise
+        profile = values["BUDGIE_PROFILE"]
+        raise ConfigError(
+            f"BUDGIE_PROFILE must be 'synthetic' or 'real', not {profile!r}."
+        ) from None
+    if settings.profile == "real" and settings.database_url_real is None:
+        raise ConfigError(
+            "The real profile needs BUDGIE_DATABASE_URL_REAL. It has no default, "
+            "so that reaching real data takes two deliberate steps."
         )
-        return Settings(
-            profile="synthetic", database_url=database_url, test_database_url=test_database_url
+    return settings
+
+
+class _Environment(EnvSettingsSource):
+    """The library's own reading of environment variables, from a given mapping.
+
+    `EnvSettingsSource` always reads `os.environ`. This changes only where it
+    reads from, so matching names and dropping blank settings stay the library's.
+    It relies on two internals, `_load_env_vars` and `parse_env_vars`, which is
+    why `pyproject.toml` keeps `pydantic-settings` below 2.17.
+    """
+
+    def __init__(self, settings_cls: type[BaseSettings], environ: Mapping[str, str]) -> None:
+        # Set first: the library's own __init__ calls `_load_env_vars`.
+        self._environ = environ
+        super().__init__(settings_cls)
+
+    def _load_env_vars(self) -> Mapping[str, str | None]:
+        return parse_env_vars(
+            self._environ, self.case_sensitive, self.env_ignore_empty, self.env_parse_none_str
         )
-
-    if profile == "real":
-        real_url = environ.get("BUDGIE_DATABASE_URL_REAL")
-        if not real_url:
-            raise ConfigError(
-                "The real profile needs BUDGIE_DATABASE_URL_REAL. It has no default, "
-                "so that reaching real data takes two deliberate steps."
-            )
-        return Settings(profile="real", database_url=real_url, test_database_url=test_database_url)
-
-    raise ConfigError(f"BUDGIE_PROFILE must be 'synthetic' or 'real', not {profile!r}.")

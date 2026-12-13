@@ -33,7 +33,7 @@ else:
         raise SystemExit(
             f"Run the migrations with `budgie migrate` (or `make dev`), not `alembic {command}`."
         )
-    engine = db.engine(config.load().database_url)
+    engine = db.engine(config.load().database_url.get_secret_value())
     with engine.connect() as connection:
         _run(connection)
     engine.dispose()

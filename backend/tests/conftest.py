@@ -24,7 +24,7 @@ from budgie import config, db
 @pytest.fixture(scope="session")
 def server_url() -> str:
     """The server tests create their databases on."""
-    return config.load().test_database_url
+    return config.load().test_database_url.get_secret_value()
 
 
 @pytest.fixture(scope="session")

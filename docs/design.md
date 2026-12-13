@@ -902,8 +902,8 @@ Designed on 2026-12-12, after the rest of the architecture. Every rule below was
 | Piece | Contents |
 |---|---|
 | Repo files | `.gitignore`, `.env.example`, `README.md` stub, `Makefile`, `compose.yaml`, a GitHub Actions workflow |
-| `backend/` | A `uv` project on Python 3.13. Runtime dependencies: `psycopg` 3, `pydantic`, `sqlalchemy` 2 and `alembic` (decisions 75 and 76). Development: `pytest`, `ruff`, `mypy`. |
-| `config.py` | The profile switch |
+| `backend/` | A `uv` project on Python 3.13. Runtime dependencies: `psycopg` 3, `pydantic`, `pydantic-settings`, `sqlalchemy` 2 and `alembic` (decisions 75, 76 and 87). Development: `pytest`, `ruff`, `mypy`. |
+| `config.py` | The profile switch, read by `pydantic-settings` |
 | `db.py` | The engine, the base for mapped classes, and `migrate` |
 | `accounts.py` | The installation's one account (decision 101) |
 | `migrations/versions/0001_ledger.py` | Three tables: `accounts`, `imports`, `transactions` |
@@ -1017,7 +1017,9 @@ Only the tables this milestone reads and writes. Each later table arrives in the
 
 - **The real database cannot be reached by accident.** It takes both `PROFILE=real` and an address in `.env`.
 - **The synthetic generator refuses to run on the real profile.** Its caller passes the profile it runs on, and `generate` refuses `real`.
-- **Settings come from the environment.** `make` passes `.env` to `uv run`. From decision 87 they are read by `pydantic-settings`, which reads the environment only and never opens `.env` itself.
+- **Settings come from the environment only (decision 87).** `make` passes `.env` to `uv run`. `pydantic-settings` reads the four settings, each one typed field on a strict model, and never opens `.env` or a secrets folder itself. `config.load(environ)` is the one way in, and reads the process environment by default.
+- **A setting left blank counts as not set,** and an unknown profile is refused. Each setting is read under its exact upper-case name only, because `make` overrides `BUDGIE_PROFILE` and a `budgie_profile` line in `.env` must not slip past it.
+- **The three database addresses print as asterisks,** because an address can carry a password (decisions 87 and 97). Printing the settings, or an error that holds them, shows no password. Code that connects asks for the address itself with `get_secret_value()`.
 
 #### Tests
 
