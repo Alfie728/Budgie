@@ -55,7 +55,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "synth":
         return _synth(settings, args.out, args.seed, args.as_of)
-    engine = db.engine(settings.database_url)
+    engine = db.engine(settings.database_url.get_secret_value())
     try:
         if args.command == "migrate":
             return _migrate(engine, settings)
