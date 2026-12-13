@@ -28,6 +28,17 @@ make lint   # ruff and mypy
 
 `make test` starts Postgres if it is not running. GitHub runs the same checks on every push.
 
+## Try it with synthetic data
+
+```sh
+make synth    # write a made-up two-year history into data/synthetic/
+make import   # import it into the synthetic database
+```
+
+`make synth` writes one NetBank export, a statement PDF for each month, and `truth.json`, the answer key listing every invented transaction and what it was planted as. Every name and figure is made up. `make import` with no `FILE` imports that folder: the export first, then the statements, so every card purchase gains its purchase date.
+
+`make synth SEED=2` gives a different history, and the same seed always gives the same files. `make synth AS_OF=2026-03-02` gives the files someone would have on that day. Run it for two Mondays in a row, importing after each, to see overlapping weekly exports add only what is new. The generator refuses to run on the real profile.
+
 ## Import a bank file
 
 ```sh
@@ -41,6 +52,8 @@ The same command takes a statement PDF:
 ```sh
 make import FILE=<path to a statement PDF>
 ```
+
+`FILE` can also be a folder: every export in it is imported first, then every statement.
 
 A statement adds the purchase date and the raw description to transactions already stored, so import the export that covers it first. It never creates a transaction. It is refused, and nothing changes, unless at least 95% of its rows inside the stored dates match stored transactions: that is how Budgie knows the statement belongs to this account without keeping an account number. Rows older or newer than the stored dates are counted as ignored. If a later export stores those dates, import the same statement again and it enriches them. The PDF is read in memory and never written to disk.
 

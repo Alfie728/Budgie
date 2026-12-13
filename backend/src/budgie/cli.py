@@ -8,7 +8,7 @@ from pathlib import Path
 
 import psycopg
 
-from budgie import config, db
+from budgie import config, db, synth
 from budgie.ledger import (
     ImportResult,
     InvalidFile,
@@ -18,13 +18,31 @@ from budgie.ledger import (
     import_file,
 )
 
+# The files `budgie synth` writes. A run replaces these and leaves anything else alone.
+_SYNTH_FILES = ("netbank-export-*.csv", "statement-*.pdf", "truth.json")
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="budgie", description="Budgie's command line.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="run the migrations on this profile's database")
-    import_command = commands.add_parser("import", help="import one bank file and print its counts")
-    import_command.add_argument("file", type=Path, help="a NetBank export or a statement PDF")
+    import_command = commands.add_parser(
+        "import", help="import a bank file, or a folder of them, and print counts"
+    )
+    import_command.add_argument(
+        "path", type=Path, help="a NetBank export, a statement PDF, or a folder holding them"
+    )
+    synth_command = commands.add_parser(
+        "synth", help="write a synthetic export, statements and answer key"
+    )
+    synth_command.add_argument("--out", type=Path, required=True, help="the folder to write to")
+    synth_command.add_argument("--seed", type=int, default=1, help="the same seed, the same files")
+    synth_command.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        default=synth.LAST_DAY,
+        help=f"the day the files are downloaded, as YYYY-MM-DD (default {synth.LAST_DAY})",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -32,17 +50,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     except config.ConfigError as error:
         return _fail(str(error), status=2)
 
+    if args.command == "synth":
+        return _synth(settings, args.out, args.seed, args.as_of)
     try:
         with db.connect(settings.database_url) as conn:
             if args.command == "migrate":
                 return _migrate(conn, settings)
-            return _import(conn, settings, args.file)
+            return _import(conn, settings, args.path)
     except psycopg.OperationalError as error:
         return _fail(f"cannot reach the {settings.profile} database: {error}")
     except psycopg.errors.UndefinedTable:
         return _fail(
             f"the {settings.profile} database has no tables yet. Run the migrations first."
         )
+
+
+def _synth(settings: config.Settings, out: Path, seed: int, as_of: date) -> int:
+    try:
+        generated = synth.generate(seed, as_of, profile=settings.profile)
+    except (synth.RealProfileRefused, ValueError) as error:
+        return _fail(str(error), status=2)
+    out.mkdir(parents=True, exist_ok=True)
+    for pattern in _SYNTH_FILES:
+        for old in out.glob(pattern):
+            old.unlink()
+    files = generated.files()
+    for name, data in files.items():
+        (out / name).write_bytes(data)
+    print(f"Wrote {len(files)} synthetic files as of {_day(as_of)}: an export,")
+    print(f"{len(generated.statements)} statements and the answer key, truth.json.")
+    return 0
 
 
 def _migrate(conn: psycopg.Connection, settings: config.Settings) -> int:
@@ -52,18 +89,70 @@ def _migrate(conn: psycopg.Connection, settings: config.Settings) -> int:
     return 0
 
 
-def _import(conn: psycopg.Connection, settings: config.Settings, file: Path) -> int:
-    """Import one file and print counts only: never a transaction, never the file's name."""
-    try:
-        data = file.expanduser().read_bytes()
-    except OSError as error:
-        return _fail(f"cannot read the file: {error.strerror}")
+def _import(conn: psycopg.Connection, settings: config.Settings, path: Path) -> int:
+    """Import a file, or every bank file in a folder: exports first, then statements.
+
+    Prints counts only: never a transaction, never a file's name, which can carry
+    an account number.
+    """
+    path = path.expanduser()
+    if not path.is_dir():
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            return _fail(f"cannot read the file: {error.strerror}")
+        return _import_one(conn, settings, data)
 
     try:
+        files = sorted(p for p in path.iterdir() if p.is_file() and not p.name.startswith("."))
+        contents = [file.read_bytes() for file in files]
+    except OSError as error:
+        return _fail(f"cannot read a file in the folder: {error.strerror}")
+    # Exports before statements, so a statement finds its rows stored. `import_file`
+    # tells the two apart, and skips anything else as unrecognised.
+    contents.sort(key=lambda data: data.startswith(b"%PDF"))
+
+    imported = skipped = 0
+    for number, data in enumerate(contents, start=1):
+        print(f"File {number} of {len(contents)}:")
+        status = _import_one(conn, settings, data, skip_unrecognised=True)
+        if status == _SKIPPED:
+            skipped += 1
+        elif status != 0:
+            return status
+        else:
+            imported += 1
+    if not imported:
+        return _fail("the folder holds no NetBank export or statement PDF.")
+    if skipped:
+        print(f"Skipped {skipped} file(s) that are not a NetBank export or a statement PDF.")
+    return 0
+
+
+# What `_import_one` returns for a file it skipped.
+_SKIPPED = -1
+
+
+def _import_one(
+    conn: psycopg.Connection,
+    settings: config.Settings,
+    data: bytes,
+    *,
+    skip_unrecognised: bool = False,
+) -> int:
+    try:
         result = import_file(conn, _the_account(conn), data)
-    except (UnrecognisedFile, InvalidFile, StatementRejected, PdftotextMissing) as error:
+    except UnrecognisedFile as error:
+        conn.rollback()
+        if skip_unrecognised:
+            print("Skipped: not a NetBank export or a statement PDF.")
+            return _SKIPPED
+        return _fail(str(error))
+    except (InvalidFile, StatementRejected, PdftotextMissing) as error:
         conn.rollback()
         return _fail(str(error))
+    # Each file lands on its own, so a later file refused in a folder leaves this one stored.
+    conn.commit()
 
     kind = "an export" if result.source == "csv" else "a statement"
     if result.already_imported:

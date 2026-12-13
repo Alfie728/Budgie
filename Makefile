@@ -12,7 +12,7 @@ ENV_FILE := $(if $(wildcard .env),--env-file $(CURDIR)/.env)
 UV_RUN := uv run --directory backend $(ENV_FILE)
 BUDGIE := uv run --project backend $(ENV_FILE) budgie
 
-.PHONY: db dev test lint import
+.PHONY: db dev test lint synth import
 
 db: ## Start Postgres in Docker and wait until it accepts connections
 	docker compose up --detach --wait db
@@ -28,8 +28,17 @@ lint: ## ruff and mypy
 	$(UV_RUN) ruff format --check
 	$(UV_RUN) mypy
 
+SYNTH_DIR := data/synthetic
+
+synth: ## Write a synthetic export, statements and answer key into data/synthetic/
+	$(BUDGIE) synth --out "$(CURDIR)/$(SYNTH_DIR)" $(if $(SEED),--seed $(SEED)) $(if $(AS_OF),--as-of $(AS_OF))
+
+# With no FILE, the synthetic profile imports what `make synth` wrote. The real profile
+# always needs a FILE, which can be a folder.
+IMPORT_PATH = $(or $(FILE),$(if $(filter real,$(PROFILE)),,$(SYNTH_DIR)))
+
 # The real profile has its own database, so only the synthetic one needs Docker.
 # The recipe is not echoed, because a bank file's name can carry an account number.
-import: $(if $(filter real,$(PROFILE)),,db) ## Import one bank file and print its counts
-	@test -n "$(FILE)" || { echo "Usage: make import FILE=<path> [PROFILE=real]"; exit 2; }
-	@$(BUDGIE) import "$(FILE)"
+import: $(if $(filter real,$(PROFILE)),,db) ## Import a bank file, or a folder of them, and print counts
+	@test -n "$(IMPORT_PATH)" || { echo "Usage: make import FILE=<file or folder> [PROFILE=real]"; exit 2; }
+	@$(BUDGIE) import "$(IMPORT_PATH)"
