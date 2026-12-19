@@ -15,10 +15,10 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import sql
-from sqlalchemy import Engine, make_url, text
+from sqlalchemy import Engine, make_url
 from sqlalchemy.orm import Session
 
-from budgie import config, db
+from budgie import accounts, config, db
 
 
 @pytest.fixture(scope="session")
@@ -80,9 +80,7 @@ def reader(database_url: str) -> Iterator[psycopg.Connection]:
 @pytest.fixture
 def account_id(session: Session) -> int:
     """A new account, so tests in one file cannot see each other's rows."""
-    account: int = session.execute(
-        text("INSERT INTO accounts (name) VALUES ('Test account') RETURNING id")
-    ).scalar_one()
+    account = accounts.create(session)
     session.commit()
     return account
 

@@ -10,4 +10,4 @@ class Model(BaseModel):
     `"750"` and `7.5` are refused, not turned into a number.
     """
 
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    model_config = ConfigDict(hide_input_in_errors=True, frozen=True, strict=True, extra="forbid")

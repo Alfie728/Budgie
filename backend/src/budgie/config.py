@@ -25,7 +25,7 @@ _COMPOSE_SERVER = "postgresql://budgie:budgie@localhost:5433"
 
 
 class Settings(BaseSettings):
-    """The four BUDGIE_ settings, one typed field each.
+    """The installation settings, one typed field each.
 
     Each is read under its exact upper-case name only. `make` overrides
     BUDGIE_PROFILE, so a `budgie_profile` line in `.env` must not count.
@@ -43,6 +43,10 @@ class Settings(BaseSettings):
         extra="forbid",
     )
 
+    anthropic_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
+    langsmith_key: SecretStr | None = Field(None, validation_alias="LANGSMITH_API_KEY")
+    owner_name: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_NAME")
+    owner_address: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_ADDRESS")
     profile: Profile = Field("synthetic", validation_alias="BUDGIE_PROFILE")
     database_url_synthetic: SecretStr = Field(
         SecretStr(f"{_COMPOSE_SERVER}/budgie_synthetic"),
@@ -78,7 +82,7 @@ class ConfigError(Exception):
 
 
 def load(environ: Mapping[str, str] = os.environ) -> Settings:
-    """Read the four BUDGIE_ settings from `environ`. A setting left blank counts as not set."""
+    """Read the settings from `environ`. A setting left blank counts as not set."""
     values = _Environment(Settings, environ)()
     try:
         settings = Settings(**values)
