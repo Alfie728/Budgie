@@ -10,7 +10,15 @@ from budgie.ledger.importer import ImportResult, import_file
 from budgie.ledger.pdf_text import PdftotextMissing
 from budgie.ledger.statement import StatementRow, parse_statement
 
-from .movements import Movement, Resolution, apply_resolutions, movements
+from .movements import (
+    DailyTotal,
+    Movement,
+    Resolution,
+    apply_resolutions,
+    coverage,
+    daily_totals,
+    movements,
+)
 
 __all__ = [
     "Resolution",
@@ -19,6 +27,9 @@ __all__ = [
     "movements",
     "ExportRow",
     "Gap",
+    "coverage",
+    "daily_totals",
+    "DailyTotal",
     "ImportResult",
     "InvalidFile",
     "PdftotextMissing",

@@ -32,10 +32,10 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
 
     second = _migrate(empty_database_url)
 
-    assert first == ["0001_ledger", "0002_categorise"]
+    assert first == ["0001_ledger", "0002_categorise", "0003_plan"]
     assert second == []
     with psycopg.connect(empty_database_url) as conn:
-        assert _migration_record(conn) == record == [("0002_categorise",)]
+        assert _migration_record(conn) == record == [("0003_plan",)]
         assert _tables(conn) == tables
     assert tables == {
         "alembic_version",
@@ -46,6 +46,13 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
         "merchants",
         "merchant_aliases",
         "merchant_types",
+        "cycle_settings",
+        "cycles",
+        "recurring",
+        "savings_goals",
+        "budget_lines",
+        "budget_amounts",
+        "category_mappings",
     }
 
 
@@ -239,7 +246,7 @@ def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
             " balance_cents, description, created_by_import)"
             " VALUES (1, '2026-12-01', -100, 100, 'Example Shop', 1)"
         )
-    assert _migrate(empty_database_url) == ["0002_categorise"]
+    assert _migrate(empty_database_url) == ["0002_categorise", "0003_plan"]
     assert _migrate(empty_database_url) == []
     engine = db.engine(empty_database_url)
     with Session(engine) as session:

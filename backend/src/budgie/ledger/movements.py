@@ -3,11 +3,12 @@
 from datetime import date
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from budgie.model import Model
 
+from .chain import Gap, find_gaps
 from .tables import Transaction
 
 
@@ -29,10 +30,14 @@ class Movement(Resolution):
     raw_description: str | None
 
 
-def movements(session: Session, account_id: int) -> list[Movement]:
+def movements(
+    session: Session, account_id: int, *, start: date = date.min, through: date = date.max
+) -> list[Movement]:
     rows = session.scalars(
         select(Transaction)
-        .where(Transaction.account_id == account_id)
+        .where(
+            Transaction.account_id == account_id, Transaction.posted_date.between(start, through)
+        )
         .order_by(Transaction.posted_date, Transaction.id.desc())
     )
     return [Movement.model_validate(row, from_attributes=True) for row in rows]
@@ -56,3 +61,53 @@ def apply_resolutions(session: Session, account_id: int, changes: dict[int, Reso
         row.location = change.location
         row.category = change.category
         row.source = change.source
+
+
+class Coverage(Model):
+    first: date | None
+    last: date | None
+    gaps: tuple[Gap, ...]
+
+    def covers(self, start: date, end: date) -> bool:
+        return bool(
+            self.first
+            and self.last
+            and self.first <= start
+            and self.last.toordinal() >= end.toordinal() - 1
+            and not any(g.before >= start and g.after < end for g in self.gaps)
+        )
+
+
+def coverage(session: Session, account_id: int, as_of: date) -> Coverage:
+    """A later overlapping export can repair a gap. Always check the current chain."""
+    rows = session.scalars(
+        select(Transaction)
+        .where(Transaction.account_id == account_id, Transaction.posted_date <= as_of)
+        .order_by(Transaction.posted_date)
+    ).all()
+    return Coverage(
+        first=rows[0].posted_date if rows else None,
+        last=rows[-1].posted_date if rows else None,
+        gaps=tuple(find_gaps(rows)),
+    )
+
+
+class DailyTotal(Model):
+    day: date
+    category: str
+    cents: int
+
+
+def daily_totals(session: Session, account_id: int, start: date, end: date) -> list[DailyTotal]:
+    """Net by posted date and category, up to but excluding end."""
+    t = Transaction
+    rows = session.execute(
+        select(t.posted_date, t.category, func.sum(t.amount_cents))
+        .where(t.account_id == account_id, t.posted_date >= start, t.posted_date < end)
+        .group_by(t.posted_date, t.category)
+    )
+    return [
+        DailyTotal(day=day, category=category, cents=int(cents))
+        for day, category, cents in rows
+        if category
+    ]

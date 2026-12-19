@@ -11,7 +11,10 @@ from sqlalchemy import Connection
 
 import budgie.accounts  # noqa: F401  Each module with mapped classes, so the
 import budgie.categorise.tables  # noqa: F401
+import budgie.cycles  # noqa: F401
 import budgie.ledger.tables  # noqa: F401  comparison sees all of Budgie's tables.
+import budgie.money.tables  # noqa: F401
+import budgie.recurring.tables  # noqa: F401
 from budgie import config, db
 
 # The `alembic` commands that change no table.
