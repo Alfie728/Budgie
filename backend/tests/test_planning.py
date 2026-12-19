@@ -83,7 +83,8 @@ def test_confirmation_survives_a_price_rise_and_a_missing_bill(
                 -1500 if i < 4 else -1900,
             )
             for i in range(6)
-        ],
+        ]
+        + [(date(2026, 4, 15), "Sample Coffee", -100)],
     )
     categorise.correct(session, account_id, rows[0].id, "subscriptions")
     (item,) = recurring.detect(session, account_id, date(2026, 2, 14)).items
@@ -293,7 +294,7 @@ def test_monthly_budget_separates_extra_pay_and_counts_subscription_once(
     }
     assert {line.slug: (line.kind, line.speed) for line in draft.lines} == {
         "food": ("flexible", "months"),
-        "subscriptions": ("fixed", "next bill"),
+        "subscriptions": ("fixed", "next_bill"),
         "car_insurance_and_registration": ("reserve", "months"),
         "other": ("flexible", "now"),
     }
@@ -456,7 +457,7 @@ def test_confirmed_item_outlives_window_and_rejects_cross_account_confirmation(
         recurring.confirm(session, accounts.create(session), candidate)
     recurring.confirm(session, account_id, candidate)
     (old,) = recurring.detect(session, account_id, date(2027, 2, 1)).items
-    assert old.confirmed and old.missed and old.amount == 1500
+    assert old.confirmed and old.unverified and not old.missed and old.amount == 1500
 
 
 def test_gap_withholds_levels_wage_and_buffer_but_can_be_completed_manually(
@@ -515,6 +516,7 @@ def test_compare_due_charges_and_reserves_since_first_budget(
         for m in range(1, 5)
     ]
     entries.append((TODAY + timedelta(days=2), "Mock Registration", -48000))
+    entries.append((date(2026, 5, 10), "Sample Coffee", -100))
     setup(
         session,
         account_id,
@@ -706,3 +708,222 @@ def test_lower_steady_and_equal_stretch_are_explained_not_offered(
     draft = money.propose(session, account_id, TODAY)
     assert [level.target for level in draft.levels] == [25000]
     assert draft.reasons == {"Steady": "lower target", "Stretch": "same target"}
+
+
+def test_income_confirmation_only_applies_to_credits_from_the_payer(
+    session: Session, account_id: int
+) -> None:
+    history(
+        session,
+        account_id,
+        [(MONDAY + timedelta(weeks=i), "Mock Market", 100000) for i in range(14)]
+        + [(MONDAY, "Mock Market", -8000), (MONDAY, "Refund Mock Market", 500)],
+    )
+    (pay,) = recurring.detect(session, account_id, TODAY).items
+    recurring.confirm(session, account_id, pay)
+    rows = ledger.movements(session, account_id)
+    assert {r.category for r in rows if r.amount_cents < 0} == {"uncategorised"}
+    assert all(r.category == "income" for r in rows if r.amount_cents == 100000)
+    debit = next(r for r in rows if r.amount_cents < 0)
+    categorise.correct(session, account_id, debit.id, "groceries")
+    rows = history(session, account_id, [(TODAY + timedelta(weeks=1), "Mock Market", 100000)])
+    assert all(r.category == "income" for r in rows if r.amount_cents == 100000)
+    assert all(r.category == "groceries" for r in rows if r.amount_cents in (-8000, 500))
+
+
+def test_excluded_rent_leaves_the_live_draft_but_keeps_the_saved_plan(
+    session: Session, account_id: int
+) -> None:
+    setup(
+        session,
+        account_id,
+        weekly_pay()
+        + [
+            (MONDAY + timedelta(weeks=i), "Transfer To Pat NetBank rent", -25000) for i in range(14)
+        ],
+        {"Pat": "rent_or_mortgage"},
+    )
+    draft = money.propose(session, account_id, TODAY)
+    money.confirm(session, account_id, money.review(draft, money.Selection(target=10000)))
+    rent = next(r for r in ledger.movements(session, account_id) if r.memo == "rent")
+    categorise.correct(session, account_id, rent.id, "excluded")
+    fresh = money.propose(session, account_id, TODAY)
+    assert fresh.amounts.get("rent_or_mortgage", 0) == 0
+    approved = money.plan(session, account_id, TODAY)
+    assert approved and approved.amounts["rent_or_mortgage"] == 25000
+    assert money.compare(session, account_id, TODAY)["rent_or_mortgage"].planned == 0
+
+
+def test_saved_weekly_plan_uses_each_months_pay_interval(session: Session, account_id: int) -> None:
+    start = date(2026, 2, 2)
+    entries = [(date(2025, m, 1), "Salary Mock Works", 310000) for m in (10, 11, 12)]
+    entries += [(date(2026, m, 1), "Salary Mock Works", 310000) for m in (1, 2, 3)]
+    entries += [(start, "Example Shop", -100)]
+    setup(session, account_id, entries, {}, as_of=start)
+    draft = money.propose(session, account_id, start, money.Choices(rhythm="weekly"))
+    assert draft.expected == 77500
+    money.confirm(session, account_id, money.review(draft, money.Selection(target=5000)))
+    session.commit()
+    march = money.plan(session, account_id, date(2026, 3, 2))
+    assert march and march.expected == 70000 and march.target == 5000
+
+
+def test_temporary_cut_cannot_fund_a_permanent_goal(session: Session, account_id: int) -> None:
+    setup(session, account_id, weekly_pay(), {})
+    draft = money.propose(session, account_id, TODAY, money.Choices(amounts={"other": 80000}))
+    cut = money.Selection(amounts={"other": 40000}, until=TODAY + timedelta(weeks=1), target=60000)
+    preview = money.review(draft, cut)
+    assert preview.balance == 0 and preview.resumed_balance == -40000
+    with pytest.raises(ValueError, match="shortfall"):
+        money.confirm(session, account_id, preview)
+    assert money.plan(session, account_id, TODAY) is None
+    money.confirm(session, account_id, money.review(draft, money.Selection(target=20000)))
+    # A subsequent draft would normally propose zero for the unused line.
+    fresh = money.propose(session, account_id, TODAY)
+    second = money.review(
+        fresh,
+        money.Selection(amounts={"other": 40000}, until=TODAY + timedelta(weeks=2), target=60000),
+    )
+    assert second.resumed_balance == -40000
+    with pytest.raises(ValueError, match="shortfall"):
+        money.confirm(session, account_id, second)
+
+
+def test_extra_pay_remains_visible_when_previewing_next_month(
+    session: Session, account_id: int
+) -> None:
+    end = date(2026, 4, 30)
+    setup(
+        session,
+        account_id,
+        [(date(2026, 1, 1) + timedelta(weeks=i), "Salary Mock Works", 100000) for i in range(18)],
+        {},
+        as_of=end,
+    )
+    choices = money.Choices(rhythm="monthly")
+    first = money.propose(session, account_id, end, choices)
+    assert first.extra_pay == 100000
+    money.confirm(session, account_id, money.review(first, money.Selection(target=0)))
+    next_month = money.propose(session, account_id, end, choices)
+    assert next_month.extra_pay == 100000 and next_month.expected == 400000
+
+
+def test_invalid_weekly_price_fit_cannot_suppress_a_fortnightly_candidate(
+    session: Session, account_id: int
+) -> None:
+    history(
+        session,
+        account_id,
+        [
+            (
+                MONDAY + timedelta(weeks=i),
+                "Direct Debit 000123 Sample Gym",
+                -1000 if i % 2 else -4000,
+            )
+            for i in range(10)
+        ],
+    )
+    (bill,) = recurring.detect(session, account_id, MONDAY + timedelta(weeks=9)).items
+    assert bill.rhythm == "fortnightly" and len(bill.matches) == 5
+
+
+def test_setup_prompts_include_rule_based_own_transfers_and_unresolved_one_offs(
+    session: Session, account_id: int
+) -> None:
+    rows = history(
+        session,
+        account_id,
+        weekly_pay()
+        + [
+            (TODAY, "Transfer To Own Account Future NetBank savings", -4567),
+            (TODAY, "PayPal", -150000),
+        ],
+    )
+    transfer = next(r for r in rows if r.memo == "savings")
+    unknown = next(r for r in rows if not r.merchant)
+    report = recurring.detect(session, account_id, TODAY)
+    assert report.destinations == (transfer.id,) and report.one_offs == (unknown.id,)
+    categorise.correct(
+        session, account_id, transfer.id, "own_account_transfer", scope="destination"
+    )
+    assert not recurring.detect(session, account_id, TODAY).destinations
+
+
+def test_reserve_rename_keeps_both_spending_and_set_asides(
+    session: Session, account_id: int
+) -> None:
+    category = "car_insurance_and_registration"
+    setup(
+        session,
+        account_id,
+        weekly_pay() + [(TODAY, "Sample Car", -50000)],
+        {"Sample Car": category},
+    )
+    first = money.propose(session, account_id, TODAY, money.Choices(annual={category: 52000}))
+    money.confirm(session, account_id, money.review(first, money.Selection(target=0)))
+    second = money.propose(
+        session,
+        account_id,
+        TODAY,
+        money.Choices(annual={"vehicle": 52000}, combine={category: "vehicle"}),
+    )
+    money.confirm(session, account_id, money.review(second, money.Selection(target=0)))
+    after = money.compare(session, account_id, TODAY + timedelta(weeks=1))["vehicle"]
+    assert (after.planned, after.actual) == (2000, 50000)
+
+
+def test_a_gap_is_not_proof_of_a_missed_charge(session: Session, account_id: int) -> None:
+    entries = weekly_pay() + [
+        (date(2026, m, 7), "Direct Debit 000123 Example Stream", -12000) for m in range(1, 4)
+    ]
+    setup(session, account_id, entries, {"Example Stream": "subscriptions"})
+    draft = money.propose(session, account_id, TODAY)
+    money.confirm(session, account_id, money.review(draft, money.Selection(target=0)))
+    later = TODAY + timedelta(days=5)
+    history(session, account_id, [(later, "Example Shop", -100)])
+    report = recurring.detect(session, account_id, later)
+    bill = next(i for i in report.items if i.name == "Example Stream")
+    assert not bill.missed and bill.unverified == (date(2026, 4, 7),)
+    assert report.last_posted == later and report.gaps == (ledger.Gap(after=TODAY, before=later),)
+    result = money.compare(session, account_id, later)["subscriptions"]
+    assert result.missing is None and not result.complete
+    assert result.gaps == report.gaps and result.last_posted == later
+
+
+def test_first_purchase_this_week_gets_its_own_line_without_changing_the_average(
+    session: Session, account_id: int
+) -> None:
+    setup(
+        session,
+        account_id,
+        weekly_pay() + [(TODAY, "Mock Market", -2000)],
+        {"Mock Market": "groceries"},
+    )
+    draft = money.propose(session, account_id, TODAY)
+    assert draft.amounts["groceries"] == 0
+    money.confirm(session, account_id, money.review(draft, money.Selection(target=0)))
+    assert money.compare(session, account_id, TODAY)["groceries"].actual == 2000
+
+
+def test_prior_reserve_cannot_be_counted_twice_after_a_split(
+    session: Session, account_id: int
+) -> None:
+    a, b = "car_insurance_and_registration", "car_maintenance"
+    setup(session, account_id, weekly_pay(), {})
+    combined = money.Choices(annual={"vehicle": 52000}, combine={a: "vehicle", b: "vehicle"})
+    draft = money.propose(session, account_id, TODAY, combined)
+    money.confirm(session, account_id, money.review(draft, money.Selection(target=0)))
+    split = money.propose(session, account_id, TODAY, money.Choices(annual={a: 26000, b: 26000}))
+    money.confirm(session, account_id, money.review(split, money.Selection(target=0)))
+    compared = money.compare(session, account_id, TODAY + timedelta(weeks=1))
+    assert compared[a].planned is None and compared[b].planned is None
+    assert not compared[a].complete and not compared[b].complete
+
+
+def test_payer_scope_requires_an_incoming_payment(session: Session, account_id: int) -> None:
+    rows = history(
+        session, account_id, [(MONDAY, "Mock Market", -8000), (MONDAY, "Refund Mock Market", 1000)]
+    )
+    for row in rows:
+        with pytest.raises(ValueError, match="incoming payment"):
+            categorise.correct(session, account_id, row.id, "income", scope="payer")

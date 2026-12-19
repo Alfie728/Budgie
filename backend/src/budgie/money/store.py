@@ -7,11 +7,11 @@ from sqlalchemy.orm import Session
 
 from budgie import accounts, cycles
 
-from .approval import review
-from .levels import period_index, spread
-from .models import Plan, PlanPreview
+from .approval import amount_for, review
+from .models import ApprovedLine, Plan, PlanPreview, Terms
+from .pay import Wage
 from .proposal import propose
-from .tables import Amount, BudgetLine, CategoryMapping, Goal, previous_amounts
+from .tables import Amount, BudgetLine, BudgetPayer, CategoryMapping, Goal
 
 
 def confirm(session: Session, account_id: int, approval: PlanPreview) -> None:
@@ -26,11 +26,11 @@ def confirm(session: Session, account_id: int, approval: PlanPreview) -> None:
         assert draft.regular_income is not None
         if (
             approval.balance < 0
+            or (approval.resumed_balance is not None and approval.resumed_balance < 0)
             or sum(approval.regular_amounts.values()) + approval.regular_target
             > draft.regular_income
         ):
             raise ValueError("Resolve the shortfall before confirming")
-        previous = previous_amounts(session, account_id, draft.as_of)
         settings = draft.cycle.settings.model_copy(update={"buffer": approval.buffer})
         cycle = cycles.configure(session, account_id, draft.as_of, settings)
         start = cycle.start
@@ -43,6 +43,17 @@ def confirm(session: Session, account_id: int, approval: PlanPreview) -> None:
             )
         )
         session.flush()
+        if draft.choices.income is None:
+            for payer in draft.payers:
+                assert payer.rate
+                session.add(
+                    BudgetPayer(
+                        account_id=account_id,
+                        effective=start,
+                        merchant_id=payer.merchant_id,
+                        **payer.rate.model_dump(),
+                    )
+                )
         for line in draft.lines:
             session.add(
                 BudgetLine(
@@ -63,33 +74,17 @@ def confirm(session: Session, account_id: int, approval: PlanPreview) -> None:
                 )
             slug = line.slug
             choice = approval.selection
-            cents = approval.regular_amounts[slug]
-            annual: int | None = line.annual
-            since = line.since
-            prior = previous.get(slug)
-            if slug in draft.choices.amounts or slug in approval.changes:
-                annual = None
-            temporary = until = None
-            if choice.until and slug in choice.amounts:
-                temporary, until = cents, choice.until
-                if prior:
-                    cents, annual, since = prior.cents, prior.annual, prior.since
-                elif line.amount is not None:
-                    cents, annual = (
-                        line.amount,
-                        None if slug in draft.choices.amounts else line.annual,
-                    )
-                else:
-                    raise ValueError("Missing amount to resume")
+            terms = approval.standing.get(slug)
+            if not terms:
+                raise ValueError("Missing amount to resume")
+            until = choice.until if slug in choice.amounts else None
             session.add(
                 Amount(
                     account_id=account_id,
                     effective=start,
                     slug=slug,
-                    cents=cents,
-                    annual=annual,
-                    since=since,
-                    temporary=temporary,
+                    **terms.model_dump(),
+                    temporary=choice.amounts[slug] if until else None,
                     until=until,
                 )
             )
@@ -98,9 +93,7 @@ def confirm(session: Session, account_id: int, approval: PlanPreview) -> None:
 def _amount(row: Amount, cycle: cycles.Cycle) -> int:
     if row.temporary is not None and row.until and cycle.start < row.until:
         return cycle.share(row.temporary)
-    if row.annual is None:
-        return cycle.share(row.cents)
-    return spread(row.annual, cycle, period_index(row.since, cycle))
+    return amount_for(Terms.model_validate(row, from_attributes=True), cycle)
 
 
 def plan(session: Session, account_id: int, day: date) -> Plan | None:
@@ -114,16 +107,31 @@ def plan(session: Session, account_id: int, day: date) -> Plan | None:
         return None
     cycle = cycles.at(session, account_id, day)
     key = dict(account_id=account_id, effective=goal.effective)
-    lines = session.scalars(select(BudgetLine).filter_by(**key)).all()
-    mapping = session.scalars(select(CategoryMapping).filter_by(**key))
-    amounts = session.scalars(select(Amount).filter_by(**key))
+    rates = [
+        Wage.model_validate(row, from_attributes=True)
+        for row in session.scalars(select(BudgetPayer).filter_by(**key))
+    ]
+    joined = session.execute(
+        select(BudgetLine, Amount)
+        .join(Amount)
+        .filter(BudgetLine.account_id == account_id, BudgetLine.effective == goal.effective)
+    )
+    mapping: dict[str, list[str]] = {}
+    for row in session.scalars(select(CategoryMapping).filter_by(**key)):
+        mapping.setdefault(row.slug, []).append(row.category)
+    lines = {
+        line.slug: ApprovedLine(
+            kind=line.kind,
+            speed=line.speed,
+            amount=_amount(amount, cycle),
+            categories=tuple(sorted(mapping[line.slug])),
+        )
+        for line, amount in joined
+    }
     return Plan(
         cycle=cycle,
         effective=goal.effective,
         target=cycle.share(goal.target),
-        expected=cycle.share(goal.expected),
-        amounts={r.slug: _amount(r, cycle) for r in amounts},
-        categories={r.category: r.slug for r in mapping},
-        kinds={r.slug: r.kind for r in lines},
-        speeds={r.slug: r.speed for r in lines},
+        expected=sum(rate.share(cycle) for rate in rates) if rates else cycle.share(goal.expected),
+        lines=lines,
     )

@@ -10,6 +10,7 @@ from budgie.model import Model
 Rhythm = Literal["weekly", "fortnightly", "monthly"]
 PER_YEAR = {"weekly": 52, "fortnightly": 26, "monthly": 12}
 DAY = timedelta(days=1)
+_DAYS = {"weekly": 7, "fortnightly": 14}
 
 
 def month(day: date, offset: int, *, preferred: int | None = None) -> date:
@@ -21,16 +22,21 @@ class Schedule(Model):
     rhythm: Rhythm
     anchor: date
 
+    def periods_since(self, since: date, day: date) -> int:
+        if self.rhythm == "monthly":
+            return (day.year - since.year) * 12 + day.month - since.month
+        return (day - since).days // _DAYS[self.rhythm]
+
     def shift(self, due: date, count: int) -> date:
         if self.rhythm == "monthly":
             return month(due, count, preferred=self.anchor.day)
-        return due + DAY * count * (7 if self.rhythm == "weekly" else 14)
+        return due + DAY * count * _DAYS[self.rhythm]
 
     def containing(self, day: date) -> date:
         if self.rhythm == "monthly":
             start = self.shift(day, 0)
             return start if start <= day else self.shift(start, -1)
-        return day - DAY * ((day - self.anchor).days % (7 if self.rhythm == "weekly" else 14))
+        return day - DAY * ((day - self.anchor).days % _DAYS[self.rhythm])
 
     def dates(self, start: date, end: date) -> Iterator[date]:
         due = self.containing(start)

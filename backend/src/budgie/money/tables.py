@@ -80,3 +80,21 @@ def previous_amounts(session: Session, account_id: int, as_of: date) -> dict[str
         select(Amount).where(Amount.account_id == account_id, Amount.effective == effective)
     )
     return {r.slug: r for r in rows}
+
+
+class BudgetPayer(_Version, Base):
+    __tablename__ = "budget_payers"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "effective"], ["savings_goals.account_id", "savings_goals.effective"]
+        ),
+        ForeignKeyConstraint(
+            ["account_id", "merchant_id"],
+            ["merchants.account_id", "merchants.id"],
+            name="budget_payer_merchant_fk",
+        ),
+    )
+    merchant_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    anchor: Mapped[date]
+    rhythm: Mapped[str]
+    cents: Mapped[int] = mapped_column(BigInteger)

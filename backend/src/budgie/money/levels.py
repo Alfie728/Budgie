@@ -74,6 +74,4 @@ def suggest(
 
 
 def period_index(since: date, cycle: Cycle) -> int:
-    if cycle.settings.rhythm == "monthly":
-        return (cycle.start.year - since.year) * 12 + cycle.start.month - since.month
-    return (cycle.start - since).days // (7 if cycle.settings.rhythm == "weekly" else 14)
+    return cycle.settings.schedule().periods_since(since, cycle.start)

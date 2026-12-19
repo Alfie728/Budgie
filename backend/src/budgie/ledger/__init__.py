@@ -11,12 +11,16 @@ from budgie.ledger.pdf_text import PdftotextMissing
 from budgie.ledger.statement import StatementRow, parse_statement
 
 from .movements import (
+    Coverage,
     DailyTotal,
     Movement,
     Resolution,
     apply_resolutions,
+    category_totals,
+    confirmed_income,
     coverage,
     daily_totals,
+    extra_pay,
     movements,
 )
 
@@ -29,7 +33,11 @@ __all__ = [
     "Gap",
     "coverage",
     "daily_totals",
+    "category_totals",
+    "confirmed_income",
+    "extra_pay",
     "DailyTotal",
+    "Coverage",
     "ImportResult",
     "InvalidFile",
     "PdftotextMissing",

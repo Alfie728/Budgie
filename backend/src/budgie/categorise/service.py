@@ -61,7 +61,7 @@ def run(session: Session, account_id: int, tagger: llm.Tagger | None = None) -> 
     return plan.result
 
 
-Scope = Literal["transaction", "merchant", "payee", "destination"]
+Scope = Literal["transaction", "merchant", "payee", "destination", "payer"]
 
 
 class _Correction(Model):
@@ -166,7 +166,14 @@ def _correct_lookup(
         return
     if target.held:
         raise ValueError("Unresolved identity requires an individual correction")
+    if correction.scope == "payer":
+        if correction.category != "income" or target.direction == "out":
+            raise ValueError("Expected an incoming payment")
+        merchants[target.key].confirmed_payer = True
+        return
     if correction.scope == "merchant":
+        if correction.category == "excluded":
+            merchants[target.key].confirmed_payer = False
         merchants[target.key].correction = correction.category
         return
     if not target.direction:
@@ -231,6 +238,10 @@ def _defaults(merchants: dict[str, Merchant]) -> dict[str, str]:
     }
 
 
+def _payment(row: ledger.Movement) -> bool:
+    return row.amount_cents > 0 and not normal(row.description).startswith("refund ")
+
+
 def _resolve(
     session: Session,
     account_id: int,
@@ -245,6 +256,10 @@ def _resolve(
     }
     identities = _identities(session, account_id, rows, merchants)
     if correction:
+        if correction.scope == "payer" and not any(
+            r.id == correction.transaction_id and _payment(r) for r in rows
+        ):
+            raise ValueError("Expected an incoming payment")
         _correct_lookup(session, account_id, correction, identities, merchants)
     types = {
         t.slug: t for t in session.scalars(select(TypeRow).where(TypeRow.account_id == account_id))
@@ -265,8 +280,9 @@ def _resolve(
             individual = correction.category
         name = normal(identity.name)
         destination = destinations.get(name) if identity.direction else None
-        user = individual or merchant.correction or destination or merchant.payee_default
         eligible = row.amount_cents < 0 or normal(row.description).startswith("refund ")
+        payer = "income" if merchant.confirmed_payer and _payment(row) else None
+        user = individual or payer or merchant.correction or destination or merchant.payee_default
         category = None
         source: Literal["user", "rule", "model", "merchant"] | None = None
         if user:

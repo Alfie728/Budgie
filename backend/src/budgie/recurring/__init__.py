@@ -25,18 +25,30 @@ class Item(Schedule):
     last: date
     next_due: date
     missed: tuple[date, ...]
+    unverified: tuple[date, ...] = ()
     as_of: date
     new_price: int | None = None
     matches: dict[date, int]
     category: str | None
     tolerance: int
     confirmed: bool = False
+    needs_review: bool = False
 
 
 class Detection(Model):
     items: tuple[Item, ...]
     one_offs: tuple[int, ...]
     destinations: tuple[int, ...]
+    as_of: date
+    coverage: ledger.Coverage
+
+    @property
+    def last_posted(self) -> date | None:
+        return self.coverage.last
+
+    @property
+    def gaps(self) -> tuple[ledger.Gap, ...]:
+        return self.coverage.gaps
 
 
 def _match(
@@ -102,14 +114,13 @@ def _candidate(rows: list[ledger.Movement], as_of: date, saved: Item | None) -> 
         )
         if not saved and len(missed) * 4 > len(matches):
             continue
-        best = len(matches), -error
         ordered = [matches[d] for d in sorted(matches)]
         amounts = [abs(r.amount_cents) for r in ordered]
         amount = saved.amount if saved else round(median(Fraction(cents) for cents in amounts))
         steady = sum(abs(n - amount) * 10 <= amount for n in amounts)
         if not saved and not income and steady * 5 < len(matches) * 4:
-            item = None
             continue
+        best = len(matches), -error
         price = None
         if not income and len(amounts) >= 2 and amounts[-2] == amounts[-1] != amount:
             price = amounts[-1]
@@ -152,41 +163,89 @@ def detect(session: Session, account_id: int, as_of: date) -> Detection:
         )
     }
     groups: dict[tuple[int, bool], list[ledger.Movement]] = defaultdict(list)
-    for row in ledger.movements(session, account_id, start=month(as_of, -6) + DAY, through=as_of):
-        if not row.merchant or not row.merchant_id:
-            continue
-        if row.category in (
+    # A missing charge retains its confirmed schedule. An explicit reclassification
+    # remains visible for review, even after the corrected postings leave the window.
+    corrected = {}
+    transfers: dict[int, list[ledger.Movement]] = defaultdict(list)
+    flows = []
+    start = month(as_of, -6) + DAY
+    for row in ledger.movements(session, account_id, through=as_of):
+        eligible = row.category not in (
             "excluded",
             "savings",
             "own_account_transfer",
-        ) or row.description.lower().startswith(("refund ", "credit interest")):
+        ) and not row.description.lower().startswith(("refund ", "credit interest"))
+        if row.posted_date >= start and eligible:
+            flows.append(row)
+        if not row.merchant or not row.merchant_id:
+            continue
+        key = row.merchant_id, row.amount_cents > 0
+        if row.source == "user" and not row.override and key in saved:
+            corrected[key] = row.category
+        if row.posted_date < start:
+            continue
+        if row.memo is not None and row.source != "user":
+            transfers[row.merchant_id].append(row)
+        if not eligible:
             continue
         if row.amount_cents > 0 and row.category not in ("income", None):
             continue
         groups[row.merchant_id, row.amount_cents > 0].append(row)
+    coverage = ledger.coverage(session, account_id, as_of)
     items = []
     for key in sorted(groups.keys() | saved.keys()):
-        if item := _candidate(groups.get(key, []), as_of, saved.get(key)):
-            items.append(item)
-    pay = min((item.amount for item in items if item.kind == "income"), default=None)
-    matched = {key for item in items for key in item.matches.values()}
-    one_offs: list[int] = []
-    destinations = []
-    for rows in groups.values():
-        first = rows[0]
-        if first.memo is not None and first.source != "user":
-            text = f"{first.merchant} {first.memo}".casefold()
-            if (
-                "sav" in text
-                or "invest" in text
-                or sum(r.amount_cents % 1000 == 0 for r in rows) >= 2
-            ):
-                destinations.append(first.id)
-        if pay:
-            one_offs.extend(
-                r.id for r in rows if r.id not in matched and abs(r.amount_cents) >= pay
+        if (
+            key in saved
+            and key not in groups
+            and corrected.get(key) in ("excluded", "savings", "own_account_transfer")
+        ):
+            items.append(
+                saved[key].model_copy(
+                    update={
+                        "as_of": as_of,
+                        "needs_review": True,
+                        "category": corrected[key],
+                        "matches": {},
+                        "missed": (),
+                    }
+                )
             )
-    return Detection(items=tuple(items), one_offs=tuple(one_offs), destinations=tuple(destinations))
+        elif item := _candidate(groups.get(key, []), as_of, saved.get(key)):
+            # Absence only counts when the entire posting window was observed.
+            unverified = tuple(
+                day
+                for day in item.missed
+                if not coverage.covers(day - DAY * item.tolerance, day + DAY * (item.tolerance + 1))
+            )
+            items.append(
+                item.model_copy(
+                    update={
+                        "missed": tuple(day for day in item.missed if day not in unverified),
+                        "unverified": unverified,
+                    }
+                )
+            )
+    pay = min(
+        (item.amount for item in items if item.kind == "income" and not item.needs_review),
+        default=None,
+    )
+    matched = {key for item in items for key in item.matches.values()}
+    one_offs = tuple(
+        r.id for r in flows if pay and r.id not in matched and abs(r.amount_cents) >= pay
+    )
+    destinations = []
+    for rows in transfers.values():
+        first = rows[0]
+        text = f"{first.merchant} {first.memo}".casefold()
+        if "sav" in text or "invest" in text or sum(r.amount_cents % 1000 == 0 for r in rows) >= 2:
+            destinations.append(first.id)
+    return Detection(
+        as_of=as_of,
+        coverage=coverage,
+        items=tuple(items),
+        one_offs=tuple(one_offs),
+        destinations=tuple(destinations),
+    )
 
 
 def confirm(session: Session, account_id: int, item: Item) -> None:
@@ -197,8 +256,14 @@ def confirm(session: Session, account_id: int, item: Item) -> None:
             raise ValueError("Unknown or changed recurring item")
         if item.confirmed:
             return
-        if item.kind == "income" and item.category != "income":
-            categorise.correct(session, account_id, next(iter(item.matches.values())), "income")
+        if item.kind == "income" and (item.memo is None or item.category != "income"):
+            categorise.correct(
+                session,
+                account_id,
+                next(iter(item.matches.values())),
+                "income",
+                scope="payer" if item.memo is None else "merchant",
+            )
         session.add(
             Recurring(
                 account_id=account_id,

@@ -10,6 +10,7 @@ from sqlalchemy import (
     Identity,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -69,6 +70,7 @@ class Merchant(Base):
     confidence: Mapped[Literal["high", "medium", "low"] | None] = mapped_column(Text)
     shown_week: Mapped[date | None]
     review: Mapped[Literal["unresolved", "low"] | None] = mapped_column(Text)
+    confirmed_payer: Mapped[bool] = mapped_column(server_default=false())
     payee_default: Mapped[str | None]
     correction: Mapped[str | None]
     destination: Mapped[Literal["savings", "own_account_transfer"] | None] = mapped_column(Text)

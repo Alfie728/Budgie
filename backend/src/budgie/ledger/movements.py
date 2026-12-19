@@ -111,3 +111,66 @@ def daily_totals(session: Session, account_id: int, start: date, end: date) -> l
         for day, category, cents in rows
         if category
     ]
+
+
+def category_totals(session: Session, account_id: int, start: date, end: date) -> dict[str, int]:
+    """Signed totals for a half-open interval, including refunds on their posted dates."""
+    t = Transaction
+    rows = session.execute(
+        select(t.category, func.sum(t.amount_cents))
+        .where(
+            t.account_id == account_id,
+            t.posted_date >= start,
+            t.posted_date < end,
+            t.category.is_not(None),
+        )
+        .group_by(t.category)
+    )
+    return {category: int(cents) for category, cents in rows if category is not None}
+
+
+class Income(Model):
+    total: int
+    other: int
+
+
+def confirmed_income(
+    session: Session, account_id: int, start: date, end: date, payers: set[int]
+) -> Income:
+    """Other income requires an explicit choice. Unconfirmed payroll is only a candidate."""
+    t = Transaction
+    regular = t.merchant_id.in_(payers)
+    total = func.sum(t.amount_cents)
+    income, other = session.execute(
+        select(total, total.filter(~regular | t.merchant_id.is_(None))).where(
+            t.account_id == account_id,
+            t.posted_date >= start,
+            t.posted_date < end,
+            t.category == "income",
+            t.amount_cents > 0,
+            regular | (t.source == "user"),
+        )
+    ).one()
+    return Income(total=int(income or 0), other=int(other or 0))
+
+
+def extra_pay(
+    session: Session, account_id: int, start: date, end: date, payer: int, count: int
+) -> int:
+    """Money received after the regular cheques from this payer."""
+    t = Transaction
+    extra = (
+        select(t.amount_cents)
+        .where(
+            t.account_id == account_id,
+            t.merchant_id == payer,
+            t.category == "income",
+            t.amount_cents > 0,
+            t.posted_date >= start,
+            t.posted_date < end,
+        )
+        .order_by(t.posted_date, t.id.desc())
+        .offset(count)
+        .subquery()
+    )
+    return int(session.scalar(select(func.sum(extra.c.amount_cents))) or 0)

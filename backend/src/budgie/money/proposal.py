@@ -12,30 +12,13 @@ from budgie.cycles.calendar import DAY, PER_YEAR, month
 from budgie.model import Model
 
 from .levels import period_index, spread, suggest
-from .models import Choices, Draft, Kind, Line, Payer, Speed
+from .models import Choices, Draft, Kind, Line, Payer, Speed, Terms
+from .pay import MONTHLY_PAYMENTS, Wage
 from .tables import previous_amounts
 
 
-def _pay(item: recurring.Item, wage: int, cycle: cycles.Cycle) -> int:
-    rhythm = cycle.settings.rhythm
-    if rhythm == "monthly" and item.rhythm != "monthly":
-        return cycle.share(wage * (4 if item.rhythm == "weekly" else 2))
-    if PER_YEAR[rhythm] <= PER_YEAR[item.rhythm]:
-        return cycle.share(wage * (PER_YEAR[item.rhythm] // PER_YEAR[rhythm]))
-    # Difference of cumulative shares carries cents across adjacent cycles.
-    due = item.containing(cycle.start)
-    total = 0
-    while due < cycle.end:
-        end = item.shift(due, 1)
-        daily = Fraction(wage, (end - due).days)
-        start_day = (max(due, cycle.start) - due).days
-        end_day = (min(end, cycle.end) - due).days
-        total += round(daily * end_day) - round(daily * start_day)
-        due = end
-    return total
-
-
 class _Evidence(Model):
+    active: set[str]
     start: date
     rows: list[ledger.Movement]
     items: list[recurring.Item]
@@ -50,13 +33,13 @@ def _lines(
     evidence: _Evidence,
     cycle: cycles.Cycle,
     choices: Choices,
-    prior: dict[str, tuple[int | None, date]],
+    prior: dict[str, Terms],
 ) -> list[Line]:
     registration = "car_insurance_and_registration"
     if not choices.combine.keys() <= spending or not all(choices.combine.values()):
         raise ValueError("Unknown spending category or empty line")
     active = (
-        {r.category for r in evidence.rows}
+        evidence.active
         | choices.annual.keys()
         | choices.combine.keys()
         | choices.amounts.keys()
@@ -64,7 +47,7 @@ def _lines(
     )
     if registration in evidence.annual_totals:
         active.add(registration)
-    active.update(item.category for item in evidence.items)
+    active.update(item.category for item in evidence.items if item.category)
     groups: dict[str, list[str]] = defaultdict(list)
     for category in sorted(spending):
         slug = choices.combine.get(category, category if category in active else "other")
@@ -106,10 +89,9 @@ def _lines(
             )
         else:
             annual = max(0, sum(weeks) * 4)
-        speeds: dict[Kind, Speed] = {"fixed": "next bill", "reserve": "months", "flexible": "now"}
-        old_annual, since = prior.get(slug, (None, cycle.start))
-        if annual != old_annual:
-            since = cycle.start
+        speeds: dict[Kind, Speed] = {"fixed": "next_bill", "reserve": "months", "flexible": "now"}
+        old = prior.get(slug)
+        since = old.since if old and old.annual == annual else cycle.start
         amount: int | None = spread(annual, cycle, period_index(since, cycle))
         if kind == "flexible" and not evidence.complete and slug != "other":
             amount = None
@@ -122,6 +104,7 @@ def _lines(
         lines.append(
             Line(
                 since=since,
+                prior=old,
                 history=tuple(weeks),
                 spending_weeks=tuple(
                     sorted(
@@ -181,62 +164,68 @@ def propose(
     if any(r.amount_cents < 0 and r.category is None for r in history):
         raise ValueError("Categorise the imported history first")
     rows = [r for r in history if start <= r.posted_date < end]
-    items = [item for item in recurring.detect(session, account_id, as_of).items if item.confirmed]
+    report = recurring.detect(session, account_id, as_of)
+    items = [item for item in report.items if item.confirmed and not item.needs_review]
     regular = [i for i in items if i.kind == "income"]
-    coverage = ledger.coverage(session, account_id, as_of)
+    coverage = report.coverage
     complete = coverage.covers(start, end)
     year_end = as_of.replace(day=1)
     year_start = month(year_end, -12)
-    annual_totals: dict[str, int] = defaultdict(int)
-    totals = []
-    for total in ledger.daily_totals(session, account_id, year_start, as_of + DAY):
-        if total.day < year_end:
-            annual_totals[total.category] -= total.cents
-        if start <= total.day < end:
-            totals.append(total)
+    annual_totals = {
+        slug: -total
+        for slug, total in ledger.category_totals(session, account_id, year_start, year_end).items()
+    }
+    totals = ledger.daily_totals(session, account_id, start, end)
     settings = _settings(regular, choices)
     payer_ids = {i.merchant_id for i in regular}
     cycle = cycles.preview(session, account_id, as_of, settings)
+    previous = previous_amounts(session, account_id, as_of)
+    current = cycles.at(session, account_id, as_of) if previous else cycle
     # Derive the normal plan once. Only the first, short period takes a share.
     full = cycle.model_copy(update={"start": settings.schedule().containing(cycle.start)})
     payers = []
     extra = 0
     for item in regular:
-        payments = [
-            r
-            for r in history
+        sample = [
+            r.amount_cents
+            for r in rows
             if r.merchant_id == item.merchant_id and r.amount_cents > 0 and r.category == "income"
         ]
-        sample = [r.amount_cents for r in payments if start <= r.posted_date < end]
         usual = round(median(Fraction(cents) for cents in sample)) if complete and sample else None
         wage = choices.wages.get(item.merchant_id, usual)
+        rate = (
+            Wage(cents=wage, rhythm=item.rhythm, anchor=item.anchor) if wage is not None else None
+        )
         payers.append(
             Payer(
                 merchant_id=item.merchant_id,
                 usual=usual,
-                expected=_pay(item, wage, full) if wage is not None else None,
+                rate=rate,
+                expected=rate.share(full) if rate else None,
             )
         )
-        if cycle.settings.rhythm == "monthly":
-            received = [
-                r.amount_cents for r in payments if cycle.start <= r.posted_date < cycle.end
-            ]
-            extra += sum(received[{"weekly": 4, "fortnightly": 2, "monthly": 1}[item.rhythm] :])
+        if current.settings.rhythm == "monthly":
+            extra += ledger.extra_pay(
+                session,
+                account_id,
+                current.start,
+                as_of + DAY,
+                item.merchant_id,
+                MONTHLY_PAYMENTS[item.rhythm],
+            )
     expected = choices.income
     if expected is None and all(p.expected is not None for p in payers):
         expected = sum(p.expected or 0 for p in payers)
-    income = sum(
-        r.amount_cents
-        for r in rows
-        if r.category == "income" and (r.merchant_id in payer_ids or r.source == "user")
-    )
+    income = ledger.confirmed_income(session, account_id, start, end, payer_ids)
     saved = -sum(t.cents for t in totals if t.category == "savings")
     spending = {c.slug for c in categorise.categories(session, account_id) if c.spending}
-    previous = previous_amounts(session, account_id, as_of)
     prior = {}
-    if previous and cycles.at(session, account_id, as_of).settings.rhythm == settings.rhythm:
-        prior = {slug: (row.annual, row.since) for slug, row in previous.items()}
+    if previous and current.settings.rhythm == settings.rhythm:
+        prior = {
+            slug: Terms.model_validate(row, from_attributes=True) for slug, row in previous.items()
+        }
     evidence = _Evidence(
+        active={r.category for r in history if r.category},
         rows=rows,
         start=start,
         items=items,
@@ -255,10 +244,10 @@ def propose(
     if (
         expected is not None
         and complete
-        and income > 0
+        and income.total > 0
         and all(line.amount is not None for line in lines)
     ):
-        levels, reasons = suggest(lines, expected, income, saved, full)
+        levels, reasons = suggest(lines, expected, income.total, saved, full)
     else:
         levels, reasons = (), {"Hold": "incomplete history or no confirmed income"}
     return Draft(
@@ -269,12 +258,8 @@ def propose(
         gaps=coverage.gaps,
         choices=choices,
         cycle=cycle,
-        income=income,
-        other_income=sum(
-            r.amount_cents
-            for r in rows
-            if r.category == "income" and r.source == "user" and r.merchant_id not in payer_ids
-        ),
+        income=income.total,
+        other_income=income.other,
         saved=saved,
         regular_income=expected,
         extra_pay=extra,

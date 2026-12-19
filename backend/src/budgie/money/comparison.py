@@ -16,9 +16,12 @@ from .tables import Goal
 class Comparison(Model):
     as_of: date
     start: date
-    planned: int
+    planned: int | None
     actual: int
-    missing: int = 0
+    complete: bool
+    last_posted: date | None
+    gaps: tuple[ledger.Gap, ...]
+    missing: int | None = 0
     changed: int = 0
     extra: int = 0
 
@@ -31,43 +34,63 @@ def compare(session: Session, account_id: int, as_of: date) -> dict[str, Compari
     first = session.scalar(select(func.min(Goal.effective)).where(Goal.account_id == account_id))
     assert first
     year = max(as_of.replace(month=1, day=1), first)
-    reserves = {k: 0 for k, kind in current.kinds.items() if kind == "reserve"}
+    categories = current.categories
+    reserves: dict[str, int | None] = {
+        k: 0 for k, line in current.lines.items() if line.kind == "reserve"
+    }
     day = year
     while reserves and day <= as_of:
         period = plan(session, account_id, day)
         assert period
-        for slug in reserves:
-            if period.kinds.get(slug) == "reserve":
-                reserves[slug] += period.amounts[slug]
+        for line in period.lines.values():
+            if line.kind != "reserve":
+                continue
+            # Follow the categories through renames and merges. A historical lump sum
+            # cannot be apportioned after a split without further information.
+            destinations = {categories[c] for c in line.categories}
+            for slug in destinations & reserves.keys():
+                previous = reserves[slug]
+                reserves[slug] = (
+                    previous + line.amount
+                    if len(destinations) == 1 and previous is not None
+                    else None
+                )
         day = period.cycle.end
-    items = recurring.detect(session, account_id, as_of).items
-    rows = ledger.movements(
-        session, account_id, start=min(year, cycle.start - DAY * 4), through=as_of
-    )
+    report = recurring.detect(session, account_id, as_of)
+    totals = {
+        start: ledger.category_totals(session, account_id, start, as_of + DAY)
+        for start in ({year, cycle.start} if reserves else {cycle.start})
+    }
+    rows = ledger.movements(session, account_id, start=cycle.start - DAY * 4, through=as_of)
     by_id = {r.id: r for r in rows}
     result = {}
-    for slug, kind in current.kinds.items():
+    for slug, approved in current.lines.items():
+        kind = approved.kind
         start = year if kind == "reserve" else cycle.start
         posted = [
             r
             for r in rows
-            if r.posted_date >= start and r.category and current.categories.get(r.category) == slug
+            if r.posted_date >= start and r.category and categories.get(r.category) == slug
         ]
-        actual = -sum(r.amount_cents for r in posted)
-        planned = reserves.get(slug, current.amounts[slug])
+        actual = -sum(totals[start].get(c, 0) for c in approved.categories)
+        planned = reserves.get(slug, approved.amount)
+        complete = planned is not None and report.coverage.covers(start, as_of + DAY)
         changed = missing = extra = 0
         if kind == "fixed":
             planned = 0
             matched: set[int] = set()
-            for item in items:
+            for item in report.items:
                 if (
                     not item.confirmed
+                    or item.needs_review
                     or not item.category
-                    or current.categories.get(item.category) != slug
+                    or categories.get(item.category) != slug
                 ):
                     continue
                 for due in item.dates(start, cycle.end):
                     planned += item.amount
+                    if due in item.unverified:
+                        complete = False
                     missing += int(due in item.missed)
                     key = item.matches.get(due)
                     if key in by_id and key is not None:
@@ -79,7 +102,10 @@ def compare(session: Session, account_id: int, as_of: date) -> dict[str, Compari
             start=start,
             planned=planned,
             actual=actual,
-            missing=missing,
+            complete=complete,
+            gaps=tuple(g for g in report.gaps if g.before >= start and g.after <= as_of),
+            last_posted=report.last_posted,
+            missing=missing if complete else None,
             changed=changed,
             extra=extra,
         )
