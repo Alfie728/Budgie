@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
-from psycopg.errors import UndefinedTable
+from psycopg.errors import UndefinedColumn, UndefinedTable
 from sqlalchemy import Engine
 from sqlalchemy.exc import ArgumentError, OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -79,11 +79,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OperationalError:
         return _fail(f"cannot reach the {settings.profile} database.")
     except ProgrammingError as error:
-        if not isinstance(error.orig, UndefinedTable):
-            return _fail("Database operation failed.")
-        return _fail(
-            f"the {settings.profile} database has no tables yet. Run the migrations first."
-        )
+        if isinstance(error.orig, UndefinedTable):
+            return _fail(
+                f"the {settings.profile} database has no tables yet. Run the migrations first."
+            )
+        # A database from an earlier milestone has the old tables without the new columns.
+        if isinstance(error.orig, UndefinedColumn):
+            return _fail(
+                f"the {settings.profile} database is behind the code. Run the migrations first."
+            )
+        return _fail("Database operation failed.")
     except SQLAlchemyError:
         return _fail("Database operation failed.")
     finally:

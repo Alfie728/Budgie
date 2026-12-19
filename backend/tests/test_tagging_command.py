@@ -52,6 +52,27 @@ def test_command_local_by_default_and_live_requires_keys(
     assert "LANGSMITH_API_KEY" in capsys.readouterr().err
 
 
+def test_command_on_a_milestone_1_database_asks_for_the_migrations(
+    empty_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from alembic import command
+
+    from budgie import cli, db
+
+    engine = db.engine(empty_database_url)
+    try:
+        with engine.begin() as connection:
+            command.upgrade(db._alembic_config(connection), "0001_ledger")
+            connection.exec_driver_sql("INSERT INTO accounts (name) VALUES ('Everyday account')")
+    finally:
+        engine.dispose()
+    monkeypatch.setenv("BUDGIE_DATABASE_URL_SYNTHETIC", empty_database_url)
+    assert cli.main(["categorise"]) == 1
+    assert "Run the migrations first" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("stop", ["end_turn", "refusal", "max_tokens"])
 def test_live_wire_payload_and_trace_offline(
     session: Session, account_id: int, monkeypatch: pytest.MonkeyPatch, stop: str
