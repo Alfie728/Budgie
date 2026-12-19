@@ -32,10 +32,10 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
 
     second = _migrate(empty_database_url)
 
-    assert first == ["0001_ledger", "0002_categorise"]
+    assert first == ["0001_ledger", "0002_categorise", "0003_plan", "0004_plan_evidence"]
     assert second == []
     with psycopg.connect(empty_database_url) as conn:
-        assert _migration_record(conn) == record == [("0002_categorise",)]
+        assert _migration_record(conn) == record == [("0004_plan_evidence",)]
         assert _tables(conn) == tables
     assert tables == {
         "alembic_version",
@@ -46,6 +46,14 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
         "merchants",
         "merchant_aliases",
         "merchant_types",
+        "cycle_settings",
+        "cycles",
+        "recurring",
+        "savings_goals",
+        "budget_lines",
+        "budget_payers",
+        "budget_amounts",
+        "category_mappings",
     }
 
 
@@ -239,7 +247,7 @@ def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
             " balance_cents, description, created_by_import)"
             " VALUES (1, '2026-12-01', -100, 100, 'Example Shop', 1)"
         )
-    assert _migrate(empty_database_url) == ["0002_categorise"]
+    assert _migrate(empty_database_url) == ["0002_categorise", "0003_plan", "0004_plan_evidence"]
     assert _migrate(empty_database_url) == []
     engine = db.engine(empty_database_url)
     with Session(engine) as session:
@@ -257,4 +265,65 @@ def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
             "excluded",
         }
         assert all(c.definition and c.example and c.group and c.name for c in categories)
+    engine.dispose()
+
+
+def test_plan_upgrade_preserves_confirmed_amounts_and_limits_old_payer_corrections(
+    empty_database_url: str,
+) -> None:
+    from datetime import date
+
+    from sqlalchemy.orm import Session
+
+    from budgie import accounts, categorise, ledger, money
+
+    engine = db.engine(empty_database_url)
+    with engine.begin() as connection:
+        config = Config()
+        config.set_main_option("script_location", str(db.MIGRATIONS_DIR))
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0003_plan")
+    with Session(engine) as session, session.begin():
+        account = accounts.create(session)
+    with psycopg.connect(empty_database_url) as conn:
+        conn.execute("""
+            INSERT INTO cycle_settings (account_id,effective,rhythm,payday,buffer)
+              VALUES (1,'2026-01-05','weekly','2026-01-05',5000);
+            INSERT INTO savings_goals (account_id,effective,target,expected)
+              VALUES (1,'2026-01-05',10000,100000);
+            INSERT INTO budget_lines (account_id,effective,slug,kind,speed)
+              VALUES (1,'2026-01-05','fitness','fixed','next bill');
+            INSERT INTO category_mappings (account_id,effective,slug,category)
+              VALUES (1,'2026-01-05','fitness','fitness');
+            INSERT INTO budget_amounts (account_id,effective,slug,cents,since)
+              VALUES (1,'2026-01-05','fitness',1500,'2026-01-05');
+            INSERT INTO merchants (account_id,key,name,correction)
+              VALUES (1,'["mock market", null, ""]','Mock Market','income');
+            INSERT INTO imports (account_id,source,sha256,rows_total,rows_new,rows_matched,
+                                 rows_enriched,rows_unmatched,rows_ignored)
+              VALUES (1,'csv','example',2,2,0,0,0,0);
+            INSERT INTO transactions (account_id,posted_date,amount_cents,balance_cents,
+                description,created_by_import,merchant_id,category,source,override)
+              VALUES (1,'2026-01-03',-200,100,'Mock Market',1,1,'income','user',false),
+                     (1,'2026-01-04',-100,0,'Mock Market',1,1,'income','user',true);
+            INSERT INTO recurring (account_id,merchant_id,incoming,confirmed_on,evidence)
+              VALUES (1,1,true,'2026-01-05','{"category":null}');
+        """)
+    assert db.migrate(engine) == ["0004_plan_evidence"]
+    with Session(engine) as session:
+        approved = money.plan(session, account, date(2026, 1, 6))
+        assert approved and (approved.target, approved.expected) == (10000, 100000)
+        assert approved.lines["fitness"].speed == "next_bill"
+        old, exception = ledger.movements(session, account)
+        assert old.category == "uncategorised" and exception.category == "income"
+        ledger.import_file(
+            session,
+            account,
+            b'"Transaction Date","Description","Amount","Balance"\n'
+            b'"06/01/2026","Mock Market","-1","99"\n'
+            b'"05/01/2026","Mock Market","100","100"',
+        )
+        categorise.run(session, account)
+        income, purchase = ledger.movements(session, account, start=date(2026, 1, 5))
+        assert income.category == "income" and purchase.category == "uncategorised"
     engine.dispose()
