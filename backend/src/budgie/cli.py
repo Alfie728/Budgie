@@ -8,10 +8,10 @@ from pathlib import Path
 
 from psycopg.errors import UndefinedTable
 from sqlalchemy import Engine
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import ArgumentError, OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from budgie import accounts, config, db, synth
+from budgie import accounts, categorise, config, db, llm, synth
 from budgie.ledger import (
     ImportResult,
     InvalidFile,
@@ -29,6 +29,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="budgie", description="Budgie's command line.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="run the migrations on this profile's database")
+    tagging = commands.add_parser("categorise", help="resolve imported transactions")
+    tagging.add_argument("--live", action="store_true", help="enable live tagging and tracing")
     import_command = commands.add_parser(
         "import", help="import a bank file, or a folder of them, and print counts"
     )
@@ -50,27 +52,40 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         settings = config.load()
+        tagger = None
+        if args.command == "categorise" and args.live:
+            tagger = llm.Live(settings)
     except config.ConfigError as error:
         return _fail(str(error), status=2)
 
     if args.command == "synth":
         return _synth(settings, args.out, args.seed, args.as_of)
-    engine = db.engine(settings.database_url.get_secret_value())
+    try:
+        engine = db.engine(settings.database_url.get_secret_value())
+    except (ArgumentError, ValueError):
+        return _fail("Invalid database configuration.", status=2)
     try:
         if args.command == "migrate":
             return _migrate(engine, settings)
         with Session(engine) as session:
+            if args.command == "categorise":
+                with session.begin():
+                    account_id = accounts.the_account(session)
+                result = categorise.run(session, account_id, tagger)
+                print(f"Pending: {result.pending}")
+                print(f"Failed batches: {result.failed_batches}")
+                return int(bool(result.failed_batches))
             return _import(session, settings, args.path)
-    # SQLAlchemy's own message carries the statement and its values, which can be a
-    # row's, so only the driver's message is shown.
-    except OperationalError as error:
-        return _fail(f"cannot reach the {settings.profile} database: {error.orig}")
+    except OperationalError:
+        return _fail(f"cannot reach the {settings.profile} database.")
     except ProgrammingError as error:
         if not isinstance(error.orig, UndefinedTable):
-            raise
+            return _fail("Database operation failed.")
         return _fail(
             f"the {settings.profile} database has no tables yet. Run the migrations first."
         )
+    except SQLAlchemyError:
+        return _fail("Database operation failed.")
     finally:
         engine.dispose()
 

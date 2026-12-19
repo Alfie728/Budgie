@@ -2,7 +2,7 @@
 
 A personal finance agent for one person running their own copy. It reads the two files a bank gives you, the NetBank export and the statement PDF, and answers questions about your money.
 
-Budgie is being built in milestones. This is Milestone 1, the skeleton and the importer. The full design is in [`docs/design.md`](docs/design.md), and its words are defined in [`GLOSSARY.md`](GLOSSARY.md).
+Budgie is being built in milestones. The importer and the categorisation step are available. The full design is in [`docs/design.md`](docs/design.md), and its words are defined in [`GLOSSARY.md`](GLOSSARY.md).
 
 ## You need
 
@@ -33,7 +33,7 @@ make lint   # ruff and mypy
 The tables are SQLAlchemy mapped classes, and the migrations are Alembic's, in `backend/migrations/`. After changing a mapped class, draft the migration from it, inside `backend/`:
 
 ```sh
-uv run alembic revision --autogenerate --rev-id 0002_<name> -m "<what it adds>"
+uv run alembic revision --autogenerate --rev-id 0003_<name> -m "<what it adds>"
 ```
 
 Read the draft and correct it by hand, then run `make dev`. A test fails if the migrations and the mapped classes still differ.
@@ -67,11 +67,19 @@ make import FILE=<path to a statement PDF>
 
 A statement adds the purchase date and the raw description to transactions already stored, so import the export that covers it first. It never creates a transaction. It is refused, and nothing changes, unless at least 95% of its rows inside the stored dates match stored transactions: that is how Budgie knows the statement belongs to this account without keeping an account number. Rows older or newer than the stored dates are counted as ignored. If a later export stores those dates, import the same statement again and it enriches them. The PDF is read in memory and never written to disk.
 
+## Categorise an imported history
+
+Run `make dev` to upgrade an existing synthetic database. After an import or a late statement, run `make categorise`. It applies saved corrections, bank rules and merchant lookups locally. It prints pending transaction and failed batch counts. An unresolved debit counts as Uncategorised spending.
+
+Only `make categorise LIVE=1` enables provider calls and tracing. Set `ANTHROPIC_API_KEY` and `LANGSMITH_API_KEY` for that command. Set `BUDGIE_OWNER_NAME` and `BUDGIE_OWNER_ADDRESS` for local identity checks. Use invented details for the synthetic profile. With either identity setting missing, all cases stay local.
+
+Live tagging sends checked merchant names and optional locations, or payees, transfer directions and memos. The trace project is `budgie-synthetic` or `budgie-real` according to the profile. A failed batch stops the command with a nonzero exit status. Rerun to resume from unresolved cases. A live synthetic batch verified structured answers and tracing. Refusal and truncation have only been tested offline.
+
 ## Settings
 
 Budgie runs on one of two profiles. `synthetic` is the default and holds made-up data. `real` holds your own bank data, and reaching it takes two deliberate steps: an address for the real database in `.env`, and `PROFILE=real` on the command, as in `make import FILE=<path> PROFILE=real`.
 
-[`.env.example`](.env.example) lists the four settings. Copy it to `.env` to change one.
+[`.env.example`](.env.example) lists the settings. Copy it to `.env` to change one.
 
 ## Your bank files
 

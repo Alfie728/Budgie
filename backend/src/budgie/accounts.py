@@ -1,8 +1,4 @@
-"""The installation's bank account. Every table carries an account column.
-
-One account today. The interface takes no account choice, and nothing more is
-built on the column yet.
-"""
+"""Account creation seeds the taxonomy for the installation (decision 106)."""
 
 from datetime import datetime
 
@@ -23,9 +19,20 @@ class _Account(Base):
 def the_account(session: Session) -> int:
     """The installation's one account, created the first time it is needed."""
     account_id = session.scalar(select(_Account.id).order_by(_Account.id).limit(1))
-    if account_id is None:
-        account = _Account(name="Everyday account")
-        session.add(account)
-        session.flush()
-        account_id = account.id
-    return account_id
+    return create(session) if account_id is None else account_id
+
+
+def create(session: Session) -> int:
+    from budgie.categorise.taxonomy_v1 import seed
+
+    account = _Account(name="Everyday account")
+    session.add(account)
+    session.flush()
+    seed(session.connection(), account.id)
+    return account.id
+
+
+def lock(session: Session, account_id: int) -> None:
+    """Serialize changes to the account's categorisation, never across model calls."""
+    if session.get(_Account, account_id, with_for_update=True) is None:
+        raise ValueError("Unknown account")

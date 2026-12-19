@@ -13,6 +13,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
@@ -62,6 +63,16 @@ class Import(Base):
 class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "merchant_id"],
+            ["merchants.account_id", "merchants.id"],
+            name="transaction_merchant_fk",
+        ),
+        ForeignKeyConstraint(
+            ["account_id", "category"],
+            ["categories.account_id", "categories.slug"],
+            name="transaction_category_fk",
+        ),
         # For the identity rule. Not unique: a balance can return to the same figure
         # in one day, and both rows are real (decision 63).
         Index(
@@ -84,3 +95,10 @@ class Transaction(Base):
     created_by_import: Mapped[int] = mapped_column(BigInteger, ForeignKey("imports.id"))
     enriched_by_import: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("imports.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    override: Mapped[bool] = mapped_column(server_default=text("false"))
+    merchant_id: Mapped[int | None] = mapped_column(BigInteger)
+    merchant: Mapped[str | None]
+    location: Mapped[str | None]
+    memo: Mapped[str | None]
+    category: Mapped[str | None]
+    source: Mapped[Literal["user", "rule", "merchant", "model"] | None] = mapped_column(Text)

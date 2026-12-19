@@ -32,12 +32,21 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
 
     second = _migrate(empty_database_url)
 
-    assert first == ["0001_ledger"]
+    assert first == ["0001_ledger", "0002_categorise"]
     assert second == []
     with psycopg.connect(empty_database_url) as conn:
-        assert _migration_record(conn) == record == [("0001_ledger",)]
+        assert _migration_record(conn) == record == [("0002_categorise",)]
         assert _tables(conn) == tables
-    assert tables == {"alembic_version", "accounts", "imports", "transactions"}
+    assert tables == {
+        "alembic_version",
+        "accounts",
+        "imports",
+        "transactions",
+        "categories",
+        "merchants",
+        "merchant_aliases",
+        "merchant_types",
+    }
 
 
 def _columns(conn: psycopg.Connection, table: str) -> set[str]:
@@ -63,7 +72,7 @@ def _indexes(conn: psycopg.Connection, table: str) -> list[tuple[list[str], bool
     return [(columns, unique) for columns, unique in rows]
 
 
-def test_migration_0001_creates_the_three_ledger_tables_with_their_columns(
+def test_migrations_create_the_three_ledger_tables_with_their_columns(
     reader: psycopg.Connection,
 ) -> None:
     assert _columns(reader, "accounts") == {"id", "name", "created_at"}
@@ -94,6 +103,13 @@ def test_migration_0001_creates_the_three_ledger_tables_with_their_columns(
         "raw_description",
         "created_by_import",
         "enriched_by_import",
+        "override",
+        "merchant_id",
+        "merchant",
+        "location",
+        "memo",
+        "category",
+        "source",
         "created_at",
     }
 
@@ -164,7 +180,7 @@ def test_the_alembic_migration_creates_the_same_schema_as_the_old_0001_ledger_sq
     with psycopg.connect(old_sql_database_url) as conn:
         old = _schema(conn)
 
-    _migrate(empty_database_url)
+    _ledger_only(empty_database_url)
     with psycopg.connect(empty_database_url) as conn:
         new = _schema(conn)
 
@@ -191,3 +207,54 @@ def test_alembic_finds_no_difference_between_the_mapped_classes_and_the_migratio
     _migrate(empty_database_url)
 
     _alembic_check(empty_database_url)
+
+
+def _ledger_only(url: str) -> None:
+    engine = db.engine(url)
+    with engine.begin() as connection:
+        config = Config()
+        config.set_main_option("script_location", str(db.MIGRATIONS_DIR))
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0001_ledger")
+    engine.dispose()
+
+
+def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
+    empty_database_url: str,
+) -> None:
+    from sqlalchemy.orm import Session
+
+    from budgie import accounts, categorise, ledger
+
+    _ledger_only(empty_database_url)
+    with psycopg.connect(empty_database_url) as conn:
+        conn.execute("INSERT INTO accounts (name) VALUES ('Earlier')")
+        conn.execute(
+            "INSERT INTO imports (account_id, source, sha256, rows_total, rows_new,"
+            " rows_matched, rows_enriched, rows_unmatched, rows_ignored)"
+            " VALUES (1, 'csv', 'example', 1, 1, 0, 0, 0, 0)"
+        )
+        conn.execute(
+            "INSERT INTO transactions (account_id, posted_date, amount_cents,"
+            " balance_cents, description, created_by_import)"
+            " VALUES (1, '2026-12-01', -100, 100, 'Example Shop', 1)"
+        )
+    assert _migrate(empty_database_url) == ["0002_categorise"]
+    assert _migrate(empty_database_url) == []
+    engine = db.engine(empty_database_url)
+    with Session(engine) as session:
+        assert ledger.movements(session, 1)[0].description == "Example Shop"
+        assert categorise.run(session, 1).pending == 1
+        assert ledger.movements(session, 1)[0].category == "uncategorised"
+        new = accounts.create(session)
+        categories = categorise.categories(session, 1)
+        assert categories == categorise.categories(session, new)
+        assert len(categories) == len({c.slug for c in categories}) == 36
+        assert {c.slug for c in categories if not c.spending} == {
+            "income",
+            "savings",
+            "own_account_transfer",
+            "excluded",
+        }
+        assert all(c.definition and c.example and c.group and c.name for c in categories)
+    engine.dispose()

@@ -1,7 +1,6 @@
-"""The importer for both bank files.
+"""Import bank files, read posted movements and apply categorisation.
 
-`import_file` is the only function other modules call. `parse_csv` and
-`parse_statement` are public for tests only (decision 71).
+`parse_csv` and `parse_statement` are public for tests only (decision 71).
 """
 
 from budgie.ledger.chain import Gap
@@ -11,7 +10,13 @@ from budgie.ledger.importer import ImportResult, import_file
 from budgie.ledger.pdf_text import PdftotextMissing
 from budgie.ledger.statement import StatementRow, parse_statement
 
+from .movements import Movement, Resolution, apply_resolutions, movements
+
 __all__ = [
+    "Resolution",
+    "apply_resolutions",
+    "Movement",
+    "movements",
     "ExportRow",
     "Gap",
     "ImportResult",

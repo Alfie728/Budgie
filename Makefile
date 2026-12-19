@@ -12,7 +12,7 @@ ENV_FILE := $(if $(wildcard .env),--env-file $(CURDIR)/.env)
 UV_RUN := uv run --directory backend $(ENV_FILE)
 BUDGIE := uv run --project backend $(ENV_FILE) budgie
 
-.PHONY: db dev test lint synth import
+.PHONY: db dev test lint synth import categorise
 
 db: ## Start Postgres in Docker and wait until it accepts connections
 	docker compose up --detach --wait db
@@ -42,3 +42,13 @@ IMPORT_PATH = $(or $(FILE),$(if $(filter real,$(PROFILE)),,$(SYNTH_DIR)))
 import: $(if $(filter real,$(PROFILE)),,db) ## Import a bank file, or a folder of them, and print counts
 	@test -n "$(IMPORT_PATH)" || { echo "Usage: make import FILE=<file or folder> [PROFILE=real]"; exit 2; }
 	@$(BUDGIE) import "$(IMPORT_PATH)"
+
+# Only an explicit command line argument enables live tagging.
+override TAGGING_FLAGS :=
+ifeq ($(origin LIVE),command line)
+ifeq ($(LIVE),1)
+override TAGGING_FLAGS := --live
+endif
+endif
+categorise: $(if $(filter real,$(PROFILE)),,db) ## Apply local rules or opt in with LIVE=1
+	@$(BUDGIE) categorise $(TAGGING_FLAGS)
