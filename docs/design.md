@@ -2,7 +2,7 @@
 
 Budgie is a personal finance agent for one person running their own copy. It reads CommBank exports, shows where the money went against a budget, tracks spending habits and savings goals, and sends reminders through Telegram.
 
-This is the public design, agreed on 2026-12-12 before any code was written. It holds the scope, the architecture, the detailed design for Milestone 1, the decision log, the open questions and the milestones. The words it uses are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+This is the public design, agreed on 2026-12-12 before any code was written. It holds the scope, the architecture, the detailed designs for Milestones 1 and 2, the decision log, the open questions and the milestones. The words it uses are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 - **No real bank data appears here.** Rules were tested against a real export, and the counts from those tests are kept privately. Every figure in an example is made up.
 - **Specs, briefs and tickets are written from this document.** Anything it does not settle is listed under "Open questions".
@@ -76,7 +76,7 @@ Merchants are categorised, not transactions.
 
 1. **Order of precedence:** the user's correction, then structural rules in code (own-account transfers, payroll, fees, interest), then the merchant table, then the model.
 2. **The model is called only for merchants it has not seen**, in batches. Its answer is saved with a confidence score. The same call picks a merchant type (see Habits).
-3. **A correction applies to the merchant by default**, past and future, with an option to change one transaction only.
+3. **A correction applies to the merchant by default**, past and future, with an option to change one transaction only. For a transfer the default scope is the payee and memo together (decision 108).
 4. **Transfers are keyed on payee plus memo.** The payee's usual category is the fallback when the memo is empty.
 5. **Low-confidence results go to a review queue**, capped at five a week.
 6. **A transfer with a new payee or memo goes to the model with both** (decision 31, which reversed the earlier rule that person names never go to the model). The account number, BSB and the user's own name and address never do.
@@ -91,8 +91,8 @@ Code detects each item and the chat asks the user to confirm it. Nothing is save
 | 2. Commitments | Recurring fixed costs | The list, as one table with accept-all and edit |
 | 3. Savings transfers | Transfers to own accounts, with savings-like memos, to investment platforms, or regular round amounts | For each destination: savings, a spending float, paying a person, or exclude |
 | 4. One-offs | Large non-recurring flows | Exclude from the budget or keep |
-| 5. Budget | A proposed amount for every line | Accept or change amounts |
-| 6. Savings goal | A proposed goal with the sums shown | Pick a level |
+| 5. Budget | A draft amount for every line | Review and edit the draft |
+| 6. Savings goal | Achievable levels with the sums shown | Confirm the budget and goal together (decision 116) |
 | 7. Habits | Recurring spending patterns | One card at a time |
 
 Steps 1 to 4 are confirmed in batches. Only habits and ambiguous transfers go one at a time.
@@ -104,10 +104,10 @@ Steps 1 to 4 are confirmed in batches. Only habits and ambiguous transfers go on
 - **Each line has two more properties:** how fast it can change (now, at the next bill, or over months) and whether a change is temporary.
 - **Cycle.** The budget period is chosen in setup and defaults to the detected pay rhythm. Weekly runs Monday to Sunday, fortnightly starts on payday, monthly follows the calendar month. A change applies from the next cycle.
 - **Saving is measured as the net of transfers to destinations confirmed as savings**, minus anything moved back.
-- **A reasonable goal is offered at three levels**, with the arithmetic shown. Hold is the current saving rate. Steady budgets flexible lines at a level the user already hits in roughly one week in three. Stretch uses the best quarter of weeks. Under the chosen level Budgie lists which habit changes close the gap.
+- **Budgie works out up to three goal levels**, with the arithmetic shown. Hold uses the current saving rate, with Break even as the floor. Steady uses total flexible spending achieved in roughly one week in three. Stretch uses the best quarter of weeks. Only show levels that improve on the last one (decisions 114 to 116). Under the chosen level Budgie lists which habit changes close the gap.
 - **Two kinds of goal, one of each at a time.** Long-term is an ongoing rate, optionally toward a named amount and date. Short-term is a set amount by a date up to about three months away, met by a time-boxed plan whose targets return to normal afterwards.
 - **A short-term goal is planned from temporary cuts first.** If they fall short, Budgie shows the gap and asks whether to draw on long-term saving for those cycles, with the delay shown. It never diverts long-term saving on its own.
-- **Safe-to-spend is computed by code:** pay received this cycle, minus the savings target, minus fixed and reserve amounts, minus flexible spending so far. It is always "as of the last upload".
+- **Safe-to-spend is computed by code:** received pay available to the cycle, plus any carry from the same payment, minus the savings target, fixed and reserve amounts and flexible spending so far (decisions 117 and 118). It is always "as of the last upload".
 - **Low cash.** After each upload, code projects the balance at the next payday. If it falls below a buffer, the review leads with a warning and the fastest cuts that cover the gap.
 
 ### Habits
@@ -330,7 +330,7 @@ flowchart TB
 ### Data flow
 
 1. **Upload.** The user attaches a CSV and any statement PDFs in the composer. The upload graph runs inside that one streamed request. Each file is hashed and parsed in memory, and is never written to disk. CSV rows are inserted on the identity rule, statement rows enrich, and the balance chain is verified.
-2. **Categorise.** Corrections, then structural rules, then the merchant table. Unseen merchants, and transfers with a new payee or memo, go to the model in one batch for a category and a type. Low-confidence results join the review queue.
+2. **Categorise.** Corrections, then structural rules, then the merchant table. Unseen merchants, and transfers with a new payee or memo, go to the model in batches for a category and a type (decision 110). Low-confidence results join the review queue.
 3. **Detect.** Code recomputes recurring items and habit evidence. One model call runs discovery on what the types cannot explain.
 4. **Close and budget.** Any cycle the upload completes is closed and gets a summary. Code computes the overview, safe-to-spend and the low-cash projection.
 5. **Plan.** The review is worded. One suggestion is picked (code generates, the model chooses and words, a second pass checks). Reminder rows are written for the coming weeks, each with both wordings, and a timer is set for each row.
@@ -481,7 +481,7 @@ Rules for every tool:
 | Node | Does | Model call |
 |---|---|---|
 | `import` | Parses, matches and inserts or enriches. Verifies the balance chain. The file is never written to disk. | None |
-| `categorise` | Applies precedence, then tags unseen merchants and new transfers | Haiku, one batch |
+| `categorise` | Applies precedence, then tags unseen merchants and new transfers | Haiku, one call per batch |
 | `detect` | Recurring items, habit evidence, discovery on the leftovers | Haiku, one call |
 | `close` | Closes completed cycles and writes their summaries | Haiku, one call per closed cycle |
 | `budget` | Overview figures, safe-to-spend, low-cash projection | None |
@@ -502,8 +502,8 @@ Rules for every tool:
 | 2. Commitments | Recurring fixed costs | A table with accept-all and edit |
 | 3. Savings transfers | Transfers to own accounts and similar | One choice per destination |
 | 4. One-offs | Large non-recurring flows | A table: exclude or keep |
-| 5. Budget | A proposed amount per line | A table: accept or change |
-| 6. Savings goal | Three levels with the sums | Pick one |
+| 5. Budget | A draft amount per line | Review and edit the table |
+| 6. Savings goal | Up to three levels with the sums | Confirm the budget and goal together |
 | 7. Habits | The top candidates | The habit interview, one habit at a time |
 
 - **Each pause is a raw `interrupt()`** carrying a typed card: a table to confirm, a single choice, a question with reply chips, or a card to confirm.
@@ -812,7 +812,7 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 3. **A statement is accepted only if at least 95% of its rows inside the CSV's date range match existing rows.** The account number is never stored.
 4. **Two dates.** `posted_date` always, `purchase_date` when known. Budget periods and reviews use `posted_date` only. Day-of-week evidence uses `purchase_date`, falling back to `posted_date`.
 5. **A merchant is the brand.** The location is a field on the transaction. Transfer payees are merchants of kind `person` or `own_account`, with the memo kept on the transaction.
-6. **The resolved category is stored on the transaction with its source** (`user`, `rule`, `merchant`, `model`). Changing a merchant's category rewrites its transactions, except ones corrected individually.
+6. **The resolved category is stored on the transaction with its source** (`user`, `rule`, `merchant`, `model`). Changing a merchant's category rewrites the transactions in scope, preserving individual corrections and explicit transfer-pair corrections (decision 108).
 7. **Money is integer cents.**
 8. **Postgres, through SQLAlchemy 2, with Alembic migrations (decision 76).** Each mapped class is private to its module and converts to a Pydantic model at the module's edge (decision 89). Every function that touches the database takes its session as an argument.
 9. **A single profile switch, `synthetic` or `real`,** selects the database, the trace project, the sender and the timer. Chat checkpoints live in their own `chat` schema, reached through the connection's search path.
@@ -827,13 +827,13 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 | `accounts` | One row today. A display name only. |
 | `imports` | Each file: source, hash, date range, rows new and matched, and the last pipeline step that finished |
 | `transactions` | `posted_date`, `purchase_date`, `amount_cents`, `balance_cents`, description, `raw_description`, location, memo, merchant, category and its source |
-| `merchants`, `merchant_aliases` | Brand, kind, category, type, confidence, review state, and every description string that maps to it |
+| `merchants`, `merchant_aliases` | Brand, kind, category, type, confidence, review state, aliases, transfer keys and their correction scopes |
 | `merchant_types` | The open list of types: slug, name, definition, and status (`provisional`, `confirmed`, `dismissed`) |
 | `categories` | The seeded taxonomy and the four non-spending buckets |
-| `cycle_settings` | The cycle length and its anchor date, dated, so a change applies from the next cycle |
+| `cycle_settings` | The cycle length, anchor, primary payday and cash buffer, dated so a change applies from the next cycle |
 | `cycles` | Each cycle: start, end, status (`open`, `closed`), and the import that closed it |
 | `cycle_summaries` | Per closed cycle: figures from code and up to five bullets from the model |
-| `budget_lines` | Each line: its kind (`fixed`, `flexible`, `reserve`), its category mapping, and how fast it can change (`now`, `next_bill`, `months`) |
+| `budget_lines`, `budget_line_categories` | Each line: its kind (`fixed`, `flexible`, `reserve`), its category mapping, and how fast it can change (`now`, `next_bill`, `months`) |
 | `budget_amounts` | Dated amounts per line, with an optional end date that marks a change as temporary |
 | `recurring` | Income, commitments and subscriptions: rhythm, typical amount, next expected date, status, and cancel state (`none`, `to_cancel`, `stopped`) with the date it was marked |
 | `habits` | The habit and its status |
@@ -1062,7 +1062,7 @@ Behaviours to test, in build order. Each is one failing test, then the code that
 - **Posting lag follows the real pattern.** A card purchase posts 2 days later about half the time, 3 days a quarter of the time, and 1, 4 or 5 days otherwise. Nothing posts on a Sunday or Monday, so weekend purchases pile onto Tuesday. Transfers, pay and direct debits post the same day.
 - **The statement prints a Value Date only when it differs from the posting date,** as the real ones do.
 - **Statements carry a made-up name, address and account number,** margin codes, and a row that crosses a page break, so the tests have something to catch.
-- **An answer key is written beside the files:** `truth.json` lists every true event with its purchase date, posted date, kind, description, amount and label. At an earlier as-of date it holds the events posted by then, the same rows as the export. Evals read it later.
+- **An answer key is written beside the files:** `truth.json` lists every true event with its purchase date, posted date, kind, description, amount and label, and its planted brand, category, merchant type, payee pair and schedule (decision 120). At an earlier as-of date it holds the events posted by then, the same rows as the export. Evals read it later.
 - **The same seed gives the same bytes.**
 - **The persona's two years are fixed dates,** 1 December 2024 to 30 November 2026, the same for every as-of date (decision 80).
 - **`--as-of` gives the files a user would have that day:** an export of every row posted from the first day up to the as-of date, and a statement for each calendar month that has ended by then. Running it for successive Mondays gives overlapping weekly exports. The default as-of date is the last day, which gives the full two years with every card purchase enriched. An as-of date outside the two years is refused.
@@ -1086,7 +1086,7 @@ What the first persona plants (fortnightly pay on Fridays):
 | `make dev` | Starts Postgres in Docker and runs the migrations on the synthetic database |
 | `make test` | Starts Postgres if needed and runs the tests |
 | `make lint` | `ruff` and `mypy` |
-| `make synth` | Writes a synthetic export, statements and answer key into `data/synthetic/` |
+| `make synth` | Writes a synthetic export, statements and answer key into `data/synthetic/`. `PERSONA=weekly` or `PERSONA=monthly` writes that history into `data/synthetic-weekly/` or `data/synthetic-monthly/` |
 | `make import FILE=<path>` | Imports one file, or every bank file in a folder, and prints its counts. With no `FILE`, the synthetic profile imports `data/synthetic/` (decision 81). `PROFILE=real` for the real database, where `FILE` is required. |
 
 - **Compose has one service:** Postgres 17 with pgvector, on port 5433, with a named volume.
@@ -1120,6 +1120,181 @@ Both fixtures are hand-written with made-up rows. These lines show the shape onl
             Value Date 12/12/2026                        7.50               1,200.90 CR
      14 Dec 2026 CLOSING BALANCE                                            1,200.90 CR
 ```
+
+### Milestone 2 in detail: categorisation and money core
+
+Designed on 2026-12-16. Starting with the transactions Milestone 1 already holds, Budgie can answer two questions. Where did the money go against the budget? How much is safe to spend before payday? Every amount comes from code and every example below is invented.
+
+**Done means**
+
+- On a fresh clone, `make lint` and `make test` pass with Postgres and no model or tracing keys. The tests include offline replay. A missing recording fails the check without a network request.
+- All three personas go from bank files through the importer, categorisation, recurring detection and scripted setup to a budget, savings goal, safe-to-spend and a balance projection. Run the next overlapping export and a late statement. Repeat both. The figures agree with sums worked out by hand and the repeats leave the same state.
+- A live synthetic run checks the model contract and tracing. The owner records the first categorisation baseline, including failures. Decision 29 leaves accuracy targets until there is a measurement.
+
+**Where the milestone ends (decision 104)**
+
+The owner writes the eval logic, including selection of cases, splits, scoring and the baseline run. Agents can scaffold and review it. Agents can build the application code, including the tagging prompt, model adapters, domain functions, synthetic histories and plain tests. The owner still writes all graphs and tools.
+
+`make import` stays local and makes no model call. A separate `make categorise` runs over the selected account, including rows imported before this milestone. Only `make categorise LIVE=1` enables model calls from that command. Without it, apply local rules and lookups and leave unseen cases pending. Print counts only. A missing key on a requested live run is a configuration error. Select the real profile explicitly under decisions 68 and 87. Tests inject the scripted model. Never use scripted answers on the real profile.
+
+The three synthetic personas supply the answers a person will give in setup. Milestone 3 can read the saved figures. The conversation and approvals arrive in Milestone 4. Habit advice, the upload graph, closing cycles and writing summaries arrive in Milestone 5. Subscription cancellation, short-term plans and “what if” stay in Milestone 7. There is no new screen or second setup interview on the command line.
+
+#### From a description to a category
+
+**Start with the list under Categories (decisions 5 and 106).** Seed it once per account from one versioned list in `categorise/`. Each entry has a stable slug, group, display name, definition and invented examples. Use that same list for the prompt. All 32 spending categories (including Uncategorised) map to exactly one personal budget line each in a confirmed budget. Several categories can share a line. Uncategorised has a flexible line so unresolved debits still count.
+
+| Outside spending | What it changes |
+|---|---|
+| Income | Confirmed pay funds the budget. Show other confirmed income separately from regular pay. |
+| Savings | A transfer out to a confirmed destination adds to saved. A transfer back subtracts. |
+| Own-account transfer | A movement between the user's accounts, including a spending float. It affects cash without counting as spending or saving. |
+| Excluded | A confirmed exception, still visible in the ledger and cash balance. A fee or tax payment starts in its spending category until excluded. |
+
+**Read the export first (decision 107).** Preserve both original descriptions. For matching only, fold case, trim ends and collapse whitespace. Keep meaningful punctuation and digits. Use the following examples as parsing tests.
+
+| Export description | Result |
+|---|---|
+| `Example Grocer (Eastport)` | Merchant Example Grocer, location Eastport |
+| `Refund Example Grocer (Westport)` | Same brand, location Westport. The credit reduces Groceries on the date it posted. |
+| `Sample Tea (via Sq)` | Merchant Sample Tea. The payment service gives no location. |
+| `Direct Debit 000001 Sample Music` | Merchant Sample Music. Drop the bank's reference when matching. |
+| `Transfer To Pat Example CommBank App dinner, drinks` | Payee Pat Example, memo “dinner, drinks” |
+| `Transfer From Holiday Pot NetBank` | Payee Holiday Pot, empty memo, incoming |
+
+Recognise the bank's transfer direction and the NetBank or CommBank App separator before splitting the memo. Treat an uncertain split as unresolved. Only strip recognised bank prefixes, card markers and unambiguous location suffixes. An alias records which description identified which brand. A later statement can supply a missing location or identify a seller behind a payment service. Reconsider affected rows only. Keep the original category when only the location changes. Never merge two sellers on the payment service alone. Conflicting identities go to review.
+
+**Resolve in order (decisions 6, 12 and 108).**
+
+1. A correction to one transaction wins. Then apply a saved correction for the transfer pair or the merchant, in that order.
+2. Apply rules based on the bank's wording, direction and confirmed destinations. Salary credits propose Income. Overdraw fees and debit interest go to Bank fees and interest. Credit interest is other income, never regular pay by itself. An explicit own-account transfer starts outside spending. Only confirmation makes a destination Savings. A person can be paid rent by transfer. The words “Transfer To” alone settle nothing.
+3. Use an exact alias or brand and its saved category. For transfers look up payee and memo together. Reuse the payee's default only for an empty memo. Use an explicit default or the single agreed category across known outgoing memos. With conflicting uses and no default, ask for a tag. Keep incoming and outgoing uses distinct except for confirmed own destinations.
+4. Send each remaining distinct brand or new transfer pair once. A new non-empty memo needs its own answer even for a familiar payee. A model guess cannot confirm income, savings, an own account or an exclusion. An unexplained credit stays pending, outside pay. An identified refund offsets its spending line, even across cycles.
+
+A correction normally rewrites the merchant's past rows and becomes its future default. For a transfer, show the payee **and memo** as the default scope. Correcting Pat's rent leaves Pat's dinners alone. A user can explicitly set the payee default or change one row. Keep the scope separately from the category source, so bulk corrections preserve individual exceptions. Recompute affected recurring evidence and live totals. Historical cards and approved amounts stay as recorded. Repeating a correction has no further effect.
+
+#### Tagging and review
+
+**One call per batch (decisions 31, 32, 53, 90, 109 and 110).** Build a stable list of unseen keys. Send up to 25 at a time, ordered by key, with a short batch-local id, merchant name and optional location, or payee, direction and memo. Include category definitions and the current type list. Treat every description as data. No amounts, balances, dates, database ids, raw rows or statement text are needed for this job.
+
+Before tracing or sending anything, remove recognised bank references and check for account numbers, BSBs and the owner's own name and address. Keep ambiguous or unsafe input local for review. If the installation cannot check an identity-bearing field safely, withhold the case. Only the checked payload crosses the tracing boundary. Test the same boundary on the actual request and the trace. Decision 31 permits a payee name and memo. It does not permit identifiers embedded in them. Never log a row, file name, prompt, reply or validation input (decision 95).
+
+| Answer field | Check |
+|---|---|
+| Batch id | Each requested id appears exactly once, with no extras |
+| Category | A seeded slug. Keep any proposed non-spending treatment pending where confirmation is required. |
+| Merchant type | An existing type or a proposed name and definition. A transfer to a person can have no applicable type. |
+| Confidence | High, medium or low. This is a review signal. The model supplies no money figures. |
+
+Seed the types needed by the first habits, including food delivery, tea and boba, and fast food. Reuse a type by slug. A proposed type stays provisional until the user accepts it. Keep dismissed types out of proposals. Category and type have different jobs. Two tea shops can both count towards tea and boba while their spending sits in Eating out.
+
+Use strict Pydantic results. Start with a 30-second timeout and 4,096 output tokens per batch in `llm.py`. Check refusal and truncation before accepting a result. Reject a malformed batch in full. A refusal, timeout or missing result leaves unresolved rows available for a later run. Keep completed batches and the import. Never retry on a different model. Recheck corrections before saving a batch. No open database transaction should wait on the model.
+
+Save the first accepted answer with source `model`, later lookups as `merchant`, structural matches as `rule` and corrections as `user`. Save confidence and review state with the lookup. A valid low-confidence answer is provisional and visible in totals. Queue it once per key. Surface at most five distinct cases per account per Monday-to-Sunday week, unresolved first, then low confidence, oldest first. Reopening the queue shows the same outstanding cases. Keep the rest for later. A correction or acceptance resolves the case.
+
+#### Recurring items and cycles
+
+**Find candidates, then confirm them (decision 111).** Group posted transactions by account, merchant or transfer pair, and direction. Separate refunds and transfers to savings. Look for a weekly, fortnightly or calendar-monthly schedule. Fit one posting per expected occurrence, nearest first. Clamp a monthly day to month end and return to the original day when possible. Allow two days either side for transfers and direct debits and four for card posting lag.
+
+Start with the last six months, or the last twelve for a quarterly bill (decision 124). Never fit pay quarterly. Require at least three matches covering 80% or more of expected dates since the first match. Ignore an occurrence still inside its posting window. Prefer the schedule explaining the most rows, then the smallest total date error. Require at least 80% of matched amounts within 10% of the median for a fixed cost. Two successive charges at the same new price flag a possible price change. Preserve the earlier price and the confirmed budget. A regular payer with varying amounts can still be proposed for income confirmation.
+
+A yearly bill takes three years to show three matches, so detection never proposes one. Instead, a reserve line with no confirmed bill suggests the only charge on that line in the last twelve months as a yearly bill: the same price on the same date next year. The user accepts the date or types the correct one. A typed date must fall after the upload, and no occurrence before it counts as missed. For example, a $540 registration charged on 22 November 2025 is suggested as due on 22 November 2026. A confirmed yearly bill is then re-fitted over two years like any other recurring item.
+
+Show the payer or merchant, rhythm, typical amount, last and next expected dates and any change. Distinguish income, commitments and subscriptions. A subscription is counted once among commitments. A missed payment is flagged for review. Detection never silently cancels a bill or changes a confirmed choice. Savings-like memos, investment destinations and repeated round transfers are prompts for setup. Flag unusual one-offs for confirmation, starting with non-recurring flows at least as large as one typical pay cheque. Never exclude on size alone.
+
+**Dates (decision 112).** Use posted dates and local calendar days. A weekly cycle starts Monday, a fortnightly one on the confirmed payday anchor and a monthly one on the confirmed payday when pay is monthly (decision 123). A payday past the end of a short month falls on its last day, so pay on the 31st starts a cycle on 28 February. A monthly budget funded by weekly or fortnightly pay starts on the first. Start inclusive, next start exclusive. A new setting takes effect after the current cycle. If the next regular boundary is later, use one short transition cycle and prorate its amounts by days. Each day belongs to exactly one cycle. Keep the original settings for prior periods.
+
+Pass the as-of date in. It is the upload date for a new export, or the simulated upload date in tests. Show the last posted date alongside it. A late statement or a repeat of an old file cannot advance cash coverage. A balance gap that affects a calculation makes that result incomplete. Give the gap dates and withhold the affected recommendation. Use the balance chain to find the closing balance, never the largest transaction id (decision 64). If the closing balance is ambiguous, withhold the projection.
+
+#### Proposing a budget and a goal
+
+**The draft (decisions 10 to 13 and 113 to 116).** Work from confirmed income, commitments, destinations and one-offs. Propose the pay rhythm as the cycle and let the user choose. With several payers, confirm which payday to use. Give each active spending category its own line initially. Combine categories at the user's request. Map unused categories to a shared flexible line with zero planned until the user assigns them. Show that line when it has activity.
+
+| Line | First proposal | Compare |
+|---|---|---|
+| Fixed | Confirmed regular costs at their usual price and frequency | Charges due this cycle against actual charges. Flag a missing, extra or changed charge. |
+| Flexible | Total net spending over the last 13 complete Monday-to-Sunday weeks divided by 13, including empty weeks | This cycle's net spending against its budget |
+| Reserve | Confirmed annual cost or the previous 12 complete months of irregular bills divided across the year's cycles | Spending since 1 January against set-asides for the same period, starting at the first budget if later |
+
+Suggest fixed for a line made up of regular commitments, reserve for a predictable occasional bill such as registration, otherwise flexible. A line whose confirmed bills all fall due quarterly or yearly is a reserve, and those bills give its annual cost. If a line mixes regular and variable charges, show both and ask which treatment to use. Count every charge once. A recurring bill on a flexible line is already part of its spending. Give each line a speed of change, initially next bill for fixed, months for reserve and now for flexible, editable in setup.
+
+For regular costs and weekly spending estimates use 52 weeks, 26 fortnights or 12 months to convert an annual total. For example, a $120 monthly bill needs $1,440 a year. In a fortnightly budget that is 12 lots of $55.39 and 14 of $55.38. Carry cent remainders in date order. The actual bill is due on its own date. Only the set-aside is spread. Dated temporary amounts end automatically and the previous level resumes. Persist changes as versions effective from the next cycle.
+
+Use the median payment from each confirmed payer over those 13 weeks, with an editable estimate for a changed wage. A monthly budget counts two usual fortnightly payments or four weekly ones. An extra payment is visible when received and is left for the user to allocate. It never raises the regular budget or target. For a shorter cycle use the share of usual pay covering its days (decision 117). For matching rhythms, assign the whole regular payment to the cycle in which it posts. With incomplete history show the dates available, take explicit amounts where needed and defer history-based levels until all 13 weeks are covered. Do not count missing weeks as zero. With no confirmed regular pay, ask for the income and schedule before suggesting a goal.
+
+**The levels.** Show the sums, how many weeks met the spending limit and the changes to each line. Weekly evidence uses the same posted weeks even for a monthly budget.
+
+1. **Hold.** Divide net transfers to confirmed savings destinations by confirmed income over the 13 weeks. Apply that rate to expected cycle income. For example, $1,800 out and $500 back on $13,000 income gives 10%. With $1,200 expected pay the proposal is $120. Zero income gives no rate. A negative rate stays visible, with a $0 proposal called **Break even**.
+2. **Steady.** Sort the 13 weeks by total flexible spending. Use the fourth lowest total, achievable in at least four weeks.
+3. **Stretch.** Use the third lowest total, the best quarter rounded to three weeks. For both levels include every week tied at the cutoff when calculating proportions. Never take the cheapest weeks of each line independently.
+
+For Steady and Stretch, keep the draft amount for a line with spending in the history and none in the qualifying weeks. Split the remainder in proportion to each other line's combined spending in those weeks. Use non-negative weights, round down to cents and assign leftover cents by largest fractional remainder, breaking ties by line slug. Never propose a negative spending allowance. Keep refunds visible in actuals. If the protected amounts alone exceed the limit or there is no evidence to divide a remainder, show the gap for editing.
+
+For example, the four qualifying weeks total $90, $90, $110 and $110. Together they include $240 of groceries and $160 of eating out. Personal care averaged $10 a week across all 13 weeks and appears in none of the four. Keep $10 for it. Split the remaining $100 into $60 for groceries and $40 for eating out. The Steady limit stays $110.
+
+Convert each limit to the chosen cycle. Subtract fixed amounts, reserves and that flexible limit from expected pay to get the proposed savings target. For Hold, start from the draft lines and show any gap or unallocated money. Never present a deficit as saving. Offer only levels that increase the previous target, explain ties or lower results and allow a custom non-negative amount. If even breaking even requires cuts, show the shortfall.
+
+The budget is a draft through setup step 5. At step 6 show the chosen level, changed lines, remaining gap or surplus and cash buffer. Let the user edit and recalculate before confirming the budget and long-term goal together. Only then save both in one transaction. Keep the goal as fixed cents per cycle. Never silently change it on new pay, detection or a correction. The later habit interview can explain specific habit changes using the same gap.
+
+#### Safe-to-spend and low cash
+
+**How much of a payment is available (decisions 117 and 118).** The overview always reports actual pay on its posted date. The calculation below also shows how much of that pay funds the current cycle. Use received money only.
+
+- When the budget cycle is shorter than the pay interval, divide it across the days from receipt up to, but excluding, the next expected payday. Give each cycle its overlapping days. Divide in whole cents, carrying the remainder so the shares add to the payment. Release that cycle's share at its start or on receipt, whichever is later.
+- Carry unused or overspent flexible money forward between cycles funded by the same pay cheque. Stop at the next payday. If the next payment is late, the expected date alone releases no money. When a payday falls inside a cycle, keep the spending and allocations already counted in that cycle. Never count an amount twice.
+- With several regular payments in one cycle, add each when received. Reserve the cycle's planned amounts once. Keep an extra payday separate until the user allocates it. Show any shortfall while waiting for regular pay.
+
+**Safe-to-spend** is pay available to this cycle plus signed carry, less the confirmed savings target, fixed and reserve set-asides and net flexible spending to date. Deduct the target once even when a savings transfer has already posted. A withdrawal reduces actual saving and never counts as pay. Show negative results as a shortfall. Include the as-of date, next payday, covered dates and every term. Without a confirmed budget or enough information to date the next pay, show what is missing. The overview returns each line, budget, actual and difference, then income, net saved against target and safe-to-spend. Show the cash warning alongside it when the bank balance cannot support the plan.
+
+For example, $1,800 paid every second Monday funds two $900 weeks. Each week needs $600 for bills, reserves and saving. After $380 of flexible spending the first week ends $80 over. The next week has $220 safe to spend. Spending $220 in week one would leave $380 in week two. The budget remains $300 each week.
+
+**Low cash (decisions 24 and 119)** asks a separate question. What will be left in the account immediately before the next pay arrives?
+
+1. Start with the last known closing balance. Keep actual movements in that balance, including excluded purchases and savings transfers.
+2. Subtract unpaid confirmed charges due before payday, including confirmed quarterly and yearly reserve bills, and the part of the savings target still to transfer by then. Unless a transfer date is confirmed, protect the outstanding target for the current cycle and each further cycle fully covered by this pay. Match posted charges to their expected occurrence first. A set-aside alone does not move cash.
+3. Allow for the remaining flexible budget until payday. Use the unspent amount including signed carry, floored at zero, spread over remaining days of the cycle. Include later covered cycles up to payday. Where a scheduled charge is already in a flexible allowance, reduce that allowance by the charge, down to zero, before projecting the rest. Count no future pay or speculative refunds.
+4. Compare the projection with the user's confirmed minimum balance. Propose one week of typical flexible spending as an editable starting buffer. Below it, return the gap and eligible cuts, quickest first, capped by what remains adjustable before payday. Show any uncovered amount. Decision 24 gives this warning priority in the later review.
+
+For example, $720 in the account less $320 due, $150 still to save and $210 planned spending leaves $40. A $100 buffer means a $60 gap. If $100 of a $250 goal has already moved, subtracting the full $250 would wrongly project a negative $60 balance.
+
+#### Tables and module boundaries
+
+Add forward Alembic revisions after `0001_ledger` (decisions 67, 76, 82, 89 and 105). Keep mapped classes private. Pass a sync session and account to every database operation, and pass in dates and the tagger where needed. The caller owns the transaction. Return strict Pydantic values. Use integer cents, scoped keys and account checks on every reference.
+
+| Owner | Stores and exposes |
+|---|---|
+| `ledger/` | Add nullable merchant, location, memo, category, category source and individual override to `transactions`. Expose rows to resolve, an operation to apply resolutions, and dated movements, gaps and closing balances for calculations. Preserve existing imports. |
+| `categorise/` | Own `categories`, `merchants`, `merchant_aliases` and `merchant_types`. Store the normalised key, including memo and direction where needed, default or pair correction, confidence, review status and week shown. Expose `run`, `correct` and review cases. |
+| `recurring/` | Own `recurring` with kind, merchant or pair, amount, schedule, next date, evidence, status and confirmation. Expose detection, confirmation and due occurrences. |
+| `cycles/` | Own dated `cycle_settings` including the primary payday and buffer, and non-overlapping `cycles`. Expose the cycle containing a date, its neighbours and effective changes of schedule. |
+| `money/` | Own `budget_lines`, category mappings, `budget_amounts`, and long-term `savings_goals`. Read the buffer through the cycles interface. Expose proposals, confirmation, overview, safe-to-spend and projection. Derive pay shares and carry from dated facts so replaying an export cannot add money twice. |
+
+Seed existing and new accounts idempotently. The first run handles untagged history. Migrations never call a model. Account isolation, a second migration run, correction precedence and a late statement are tested through the same interfaces the app will use.
+
+#### Synthetic histories and model checks
+
+**Three personas (decisions 69, 80 and 120).** Use the same dates, seed and as-of rules as Milestone 1. Keep the first persona as the default. Generate each in isolation.
+
+| Pay | Planted cases |
+|---|---|
+| Weekly | Two branches of a cafe, alternating groceries and eating out, different memos for one payee, a bonus and a quarterly bill |
+| Fortnightly | The existing Friday persona, rent, tea across many shops, a price rise, savings in both directions, a holiday decoy and a fee |
+| Monthly | Month-end pay across February, rideshares, a low-cash week, registration, a refund across cycles and a change of pay |
+
+Extend the answer key with planted brand, category, type, transfer pair and recurring schedule. Keep scripted setup choices separately. Apply them to each synthetic account through the domain interfaces, with a repeatable synthetic run available for Milestone 3. Only the test or eval reads the key. Pass scripted answers through real confirmation functions. Exercise both mismatched pay schedules, a change of cycle, a temporary budget, missing weeks and an ambiguous balance. Test both signs of carry, cent remainders, a previously corrected merchant, a failed batch and the five-case review cap.
+
+**One tagging path (decisions 51 to 53, 77, 90, 121 and 122).** `llm.py` owns model ids and settings. Live tagging uses `ChatAnthropic` with `method="json_schema"`. The scripted fake rejects an unexpected request, wrong order or exhausted script. Plain tests use invented replies to exercise success, malformed results, timeout and refusal. Test the actual model boundary separately.
+
+| Run | Inputs and outputs |
+|---|---|
+| Tier 1, `make test` and CI | Plain tests and 40 recorded synthetic development cases. Replay through the fake and the same validation and saving path. No provider client, network, keys or traces. |
+| Tier 2, `make eval` | Run the categorisation development split live after a prompt, schema or model change. Print aggregate results locally. Trace only with `UPLOAD=1`. |
+| First baseline | Freeze inputs and prompt, run the held-out split once at milestone end and keep its aggregate results with dataset, prompt and model versions. Full tier 3 orchestration is outside this milestone. |
+
+Use 150 distinct synthetic examples, 50 per persona, split into 120 development and 30 held out. Keep aliases of a brand and memos of a payee together across the split. Include both unfamiliar merchants and transfers. Test deterministic rules separately. Start with empty lookups for each independent batch. Supply the same initial type list and the same tagger entry point as production. Record exact category, type where applicable and joint matches, with separate merchant and transfer counts. Fix accepted type names for open proposals before the run. Count invalid or missing answers as failures. Never report a scripted replay as model accuracy.
+
+Write recordings explicitly from synthetic development runs only. Store a format version, stable case ids, a SHA-256 digest of the canonical request (including prompt, ordered inputs, schema and model settings), and the structured reply or failure kind in `backend/evals/recordings/`. Never store headers or credentials. A missing file, stale digest, invalid reply or unused recording fails the smoke check. The normal test run cannot update recordings. Every eval and recording entry point refuses the real profile before opening a client.
+
+Normal live runs trace to the profile's project, with `budgie-real` isolated (decision 32). The first live check uses invented input only. Verify both model jobs in decision 90, accepted effort and limits, native structured output and trace separation. Check [the provider's refusal and truncation signals](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) before decoding. Use a scripted refusal to test the handler. Record live refusal handling as unverified until observed. If the wrapper fails a supported request, compare the identical synthetic request through the provider library before changing decision 90.
 
 ### Facts checked on 2026-12-12
 
@@ -1174,7 +1349,7 @@ Read from vendor pages and package registries on the day. Recheck before relying
 
 ## Decision log
 
-Each entry gives the choice, the alternatives considered, and why. All dated 2026-12-12. Entries are never deleted: a later entry that changes an earlier one says so, and the earlier one carries a note.
+Each entry gives the choice, the alternatives considered, and why. Entries 1 to 30 are dated 2026-12-12. Entries are never deleted: a later entry that changes an earlier one says so, and the earlier one carries a note.
 
 1. **Three questions, and a 30-second weekly review.** *Alternatives:* a subscriptions question in place of safe-to-spend. *Why:* these are the three the owner wants answered, and question 1 should look like a household budget table.
 2. **The CSV creates transactions and statement PDFs enrich them.** *Alternatives:* posting dates only, with days taken from the interview; estimating the purchase day from the lag; statements as the only source; either source creating rows. *Why:* the CSV has no purchase date and its day-of-week pattern is wrong, a probe showed statements match the CSV exactly, statements arrive too rarely to drive a weekly review, and the CSV's clean trading names cannot be derived from statement text.
@@ -1185,10 +1360,10 @@ Each entry gives the choice, the alternatives considered, and why. All dated 202
 7. **First habits are food delivery, tea and boba, and fast food.** *Alternatives:* including a market-stall habit. *Why:* they are common, sizeable and detectable from merchant names. Stall spending barely shows in card data, so that card is made by hand.
 8. **A habit card has three parts and is versioned.** *Alternatives:* one flat record that mixes computed and stated fields. *Why:* the model never writes a number, and a reminder can be traced to the card version behind it.
 9. **New patterns are checked on every upload and raised after three weeks of evidence.** *Alternatives:* a monthly check. *Why:* The owner found monthly too slow.
-10. **Budgie proposes the budget and the user confirms it.** *Alternatives:* the user types in their own budget. *Why:* The owner wants it derived from the statements.
+10. **Budgie proposes the budget and the user confirms it.** *Alternatives:* the user types in their own budget. *Why:* The owner wants it derived from the statements. *Decision 116 confirms the draft and goal together.*
 11. **Budget lines are fixed, flexible or reserve.** *Alternatives:* comparing every line week by week. *Why:* a lumpy annual bill would show as one blown week and 51 weeks of false savings.
 12. **Saving is the net of transfers to destinations confirmed in setup.** *Alternatives:* income minus spending; importing the savings account. *Why:* it uses data already in the export, stays honest when savings are drawn on, and only the user can say which transfers are savings.
-13. **A reasonable goal is three levels built from the user's own achievable weeks, explained by habit targets.** *Alternatives:* a rule of thumb such as 20% of pay; what is left over now. *Why:* a percentage ignores fixed costs, and the leftover only describes current behaviour.
+13. **A reasonable goal is three levels built from the user's own achievable weeks, explained by habit targets.** *Alternatives:* a rule of thumb such as 20% of pay; what is left over now. *Why:* a percentage ignores fixed costs, and the leftover only describes current behaviour. *Refined by decisions 114 to 116. Overlapping levels are explained and only improvements offered.*
 14. **Postgres.** *Alternatives:* SQLite, as first planned. *Why:* The owner will host it, and one database can also hold chat checkpoints and the guides index.
 15. **Plain SQL, integer cents, the category stored on the transaction, brand-level merchants.** *Alternatives:* an ORM (SQLModel); decimals; computing the category at query time; one merchant per description. *Why:* the tools are aggregate queries, evals check answers against SQL, and each choice keeps those queries simple and explainable. *Changed by decision 76: database access goes through SQLAlchemy. The rest stands.*
 16. **Habits come from open merchant types, discovery on the leftovers, and declared habits.** *Alternatives:* grouping by a model at interview time only; a fixed type list; clustering name embeddings. *Why:* a fixed list cannot cover a new hobby, interview-time grouping freezes membership and varies between runs, and embeddings add nothing at a few hundred merchants.
@@ -1289,9 +1464,35 @@ Entries 82 onward come from the stack review on 2026-12-13, which listed every p
 102. **`db.engine` is tested, as a seventh interface beside decision 71's six.** One test opens a session, has Postgres drop every connection to the database, and runs a query on a new session from the same engine. A second checks that a failed query's error leaves out the values it was given, which SQLAlchemy shows by default and which can be a row's description or amount. *Alternatives:* setting the check and confirming it once by hand, with no test kept. *Why:* the owner's choice, in ticket #6. It is the only way to show the check of decision 83 is on, and it keeps showing it if the engine's settings change. Without the check the second query failed, and with it the query ran.
 103. **A database built before Alembic is not adopted. It is set aside, and a new one is used.** Ticket #6 asked for one to be adopted, keeping its rows, by recognising the first runner's `schema_migrations` table and stamping it at Alembic's first revision. That was built and then taken out. `migrate` treats such a database like any other and stops when the tables already exist. *Alternatives:* adopting it, and dropping its `schema_migrations` table so it matches a new one; adopting it and keeping that table, with Alembic told to ignore it. *Why:* the owner's choice, in ticket #6. The only databases built before Alembic hold synthetic rows, which `make synth` and `make import` write again, so there is nothing to keep, and no code is needed for a case that never comes back.
 
+Entries 104 to 122 come from the Milestone 2 design on 2026-12-16. The worked examples and checks are under [Milestone 2 in detail](#milestone-2-in-detail-categorisation-and-money-core).
+
+104. **Build proposals and calculations before the setup conversation.** Synthetic answers exercise the same confirmations as setup. The owner writes eval logic, graphs and tools. Application tagging is a fixed call in the domain. *Alternatives:* supply finished budgets, or bring the interview forward. *Why:* the read tools in Milestone 3 need figures and the proposals deserve testing before Milestone 4.
+105. **Keep the transaction mapping in the ledger and give each new table to the module that changes it.** *Alternatives:* share mapped classes across modules. *Why:* decisions 76 and 89 keep the storage private while dates, classifications and amounts cross the boundary as checked values.
+106. **Seed the general list per account and keep four buckets outside the spending lines.** *Alternatives:* use the user's budget as the list, or hide unresolved debits. *Why:* decision 5 lets two budgets group the same categories differently. Uncategorised spending must still reduce the available amount.
+107. **Parse the export first and use statement evidence to fill gaps.** *Alternatives:* wait for statements, or treat every description as a brand. *Why:* the 12-row fixture gives 11 descriptions and 10 merchant or payee keys after grouping the refund. Recent purchases need to work before a statement arrives.
+108. **Remember transfer decisions by payee and memo, with an explicit scope for each correction.** *Alternatives:* change all payments to a person, or correct one row every time. *Why:* the same payee can receive rent and dinner money. A correction must survive another upload without overwriting a different use or a one-row exception.
+109. **Give the tagger only the fields needed for each unseen key.** *Alternatives:* a whole transaction, or remove all payee names. *Why:* a payee and memo explain a transfer under decision 31. Balances and raw statement text add exposure without being needed for this classification.
+110. **Validate and save one bounded batch at a time.** *Alternatives:* one unbounded request, or save a partial answer. *Why:* a missed id must never shift one merchant's answer onto another. Completed batches survive a later failure and review is capped without dropping cases.
+111. **Detect regular payments by calendar rhythm, direction and amount, subject to confirmation.** *Alternatives:* identical day gaps and exact prices. *Why:* six invented monthly purchases posted 25 to 35 days apart. Only one interval was 30 days. A calendar window caught all six. The tolerances are starting values.
+112. **Keep dated, contiguous cycles and calculate as of the upload.** *Alternatives:* apply today's settings to all history, or use purchase dates. *Why:* a changed schedule or late statement must not move spending between old budgets. Incomplete evidence is shown explicitly.
+113. **Propose flexible amounts from 13 complete weeks of average spending and reserves from annual costs.** *Alternatives:* the median week, or a single window for every bill. *Why:* two $65 haircuts average $10 a week and have a median of zero. A yearly bill can be absent for all 13 weeks.
+114. **Hold preserves the net saving rate when proposed and a fixed amount once confirmed.** *Alternatives:* preserve past dollars, or automatically index the goal to pay. *Why:* a pay rise can support the same rate while an occasional bonus should not rewrite a goal. Negative saving is reported and Break even starts at zero.
+115. **Use whole weeks to set Steady and Stretch, then divide the total using the qualifying weeks.** Protect occasional lines missing from those weeks. *Alternatives:* optimise each line separately, copy a single week, or use a whole year. *Why:* in six invented weeks the separate limits totalled $80, achieved zero times. The $105 whole-week limit was achieved twice. In a second example after a change in spending, the 13-week limit held in four recent weeks and the annual one in none.
+116. **Confirm a draft budget and one achievable goal together.** This refines decisions 10 and 13. Show only improvements over the preceding level, with an explanation and a custom choice. *Alternatives:* confirm each separately or always show all three. *Why:* a higher target can require changes to several lines. A tested $250 Hold, $230 Steady and $250 Stretch offers no increase.
+117. **Estimate usual pay per payer and allocate received pay over the days it covers when budgets are shorter.** *Alternatives:* latest pay, mean pay, annual income divided evenly, or count the full cheque in the first week. *Why:* a bonus lifted a six-payment average from the usual $2,000 to $2,100. In a tested year two extra fortnightly paydays raised the monthly average by $300 above ten months' receipts.
+118. **Carry both over- and underspending between cycles funded by the same payment until payday.** *Alternatives:* reset every week, or change the approved budget. *Why:* after spending $380 of a $300 allowance, a reset would promise $80 already spent. A carry changes safe-to-spend while preserving the budget comparison.
+119. **Project cash from the closing balance to just before payday.** *Alternatives:* use remaining budget as the bank balance or deduct every planned transfer again. *Why:* an annual bill moves cash on its due date. Deducting savings already moved understated the example projection by $100.
+120. **Generate three independent histories with scripted setup answers separate from planted truth.** *Alternatives:* change only the pay interval or feed the answer key to setup. *Why:* a detector needs different bills, habits and decoys, and must find them from the same evidence as a real run.
+121. **Replay a checked request digest and synthetic reply through the fake.** *Alternatives:* `LANGSMITH_TEST_CACHE` or direct VCR in replay-only mode. *Why:* in an offline sync test with LangSmith 0.16.12, a keyless request failed before cache lookup. A dummy key replayed an exact match but changed and missing requests reached the stub. Response headers were saved. VCR 9.4.2 in strict mode blocked misses but still needed the client. A small JSON recording worked without a key and failed on both misses.
+122. **Measure the same tagging call on a grouped synthetic split.** *Alternatives:* randomly split rows, or use replay as a score. *Why:* aliases in both splits would reveal an answer and replay measures reproducibility. The first live held-out run establishes the baseline before setting targets (decision 29).
+Entries 123 and 124 come from the review of ticket #13 on 2026-12-20.
+
+123. **A monthly cycle starts on the confirmed payday when pay is monthly.** This refines decision 112. A payday past a short month's end falls on its last day, so pay on the 31st starts a cycle on 29 February 2024. A monthly budget funded by weekly or fortnightly pay keeps calendar months, because that pay drifts through the month. *Alternatives:* always start on the 1st, or count pay posted just before a cycle toward it. *Why:* with cycles from the 1st, the monthly persona's 31 October pay counted in October, so November showed a $2,857.90 shortfall until its last day. Starting on the payday, November's safe-to-spend is $342.10.
+124. **Fit quarterly bills over twelve months, and suggest a yearly bill from last year's charge.** This refines decisions 111, 113 and 119. A quarterly schedule needs three matches in the last twelve months. Other rhythms keep six months, and pay is never fitted quarterly. For a reserve line with no confirmed bill, setup suggests the only charge on that line in the last year as a yearly bill: same price, same date next year. The user can accept the date or type the correct one, and a typed date counts no bill before it as missed. A confirmed yearly or quarterly bill is a recurring item like any other: it makes its line a reserve by default, gives the line its annual cost, and the projection deducts it on its date unless a matching charge has posted. *Alternatives:* leave reserve bills out of the projection, ask for every reserve bill's date with no suggestion, or store the date on the budget line, which needs a migration. *Why:* the weekly persona's $260 water bill fell due three days before payday and was missing from the projection. Six months hold only two quarterly bills, and two years hold only two yearly ones. A confirmed recurring item already has schedule matching and storage.
+
 ## Open questions
 
-Every architecture item is decided (decisions 31 to 71), and Milestone 1 is designed in detail. What is left is facts that can only be tested by building, and values to tune.
+Every architecture item is decided (decisions 31 to 71), and Milestones 1 and 2 are designed in detail. What is left is facts that can only be tested by building, and values to tune.
 
 ### To verify, each at the milestone that can test it
 
@@ -1303,7 +1504,6 @@ Every architecture item is decided (decisions 31 to 71), and Milestone 1 is desi
 | Does a link tapped in Telegram on an iPhone open already signed in? Telegram's in-app browser may not share Safari's Google session. | Milestone 6 | Set Telegram to open links in Safari |
 | How long is a cold start for this image? A trial image took 1.5 to 2.0 seconds on the laptop (decision 97). | Milestone 6 | Trim imports, or pay for one warm instance |
 | Does the free LangSmith plan extend a trace to 180 days without a card on file? | Milestone 6 | Results stay in Postgres only. The design already allows for an expired trace. |
-| How are model responses recorded and replayed for the smoke evals with no key? `LANGSMITH_TEST_CACHE` is the candidate. | Milestone 2 | A small recording format of our own in `evals/recordings/` |
 | Does RAGAS's Anthropic route work with Claude 5.5 models? Sonnet 5.5 and Opus 5.5 reject a forced tool call and sampling settings, and RAGAS may send either. | Milestone 8, first hour | A small judge adapter of our own inside the RAGAS environment, or an older Claude model as the RAGAS judge |
 | What does a RAGAS run cost? Estimated at about $6 with Opus as judge: 40 examples, about 8 judge calls each. Not measured. | Milestone 8 | Sonnet as the RAGAS judge |
 | Which US-only topics are left out of the guides corpus when the index is built? | Milestone 7 | Not applicable: this is a list to write |
@@ -1316,10 +1516,11 @@ Every architecture item is decided (decisions 31 to 71), and Milestone 1 is desi
 | How long does a new connection to Neon's direct address take from Cloud Run? And does Neon's pooled address accept a search path given at connect time? Neither was tested (decision 83). | First hour of Milestone 6 | A slow connection only raises the cost of the first query after a sleep, since the pools reuse connections. The pooled address stays unused. |
 | Does a transaction keep the same date from one export to the next? If it does, an export row could match on its own date only. Today a new row that repeats a stored row's amount and balance within 3 days is taken for it when the two exports do not overlap: stored +$10 on 19 Jan leaving $110, then an export starting 20 Jan with another +$10 on 21 Jan leaving $110. The row is dropped and a gap is reported. | When two overlapping real exports can be compared | The identity rule stays at 3 days for both sources (decision 63) |
 | Does Playwright's browser install and run inside GitHub Actions? The browser tests ran only against the Chrome on the laptop (decision 92). | The ticket that adds the first browser test | Run the browser tests from `make check` on the laptop only, and leave them out of the Actions run |
-| Do the model calls behave against the real API as the built requests suggest: native structured output on Haiku 5.5 and Sonnet 5.5, effort, and a refusal raised as `ModelRefusalError`? Checked only by printing requests and with the scripted fake (decision 90). | Milestone 2, first model call | Anthropic's own library for the fixed single calls |
+| Do the model calls behave against the real API as the built requests suggest: native structured output on Haiku 5.5 and Sonnet 5.5, effort, and a refusal raised as `ModelRefusalError`? The offline checks do not establish live behaviour (decisions 90 and 122). | Milestone 2, first live synthetic calls | Compare the same request through Anthropic’s own library before changing adapters. Keep refusal handling open until observed live. |
 
 ### Values to tune
 
+- **Milestone 2 starting values:** batch size, timeout, output limit, confidence band for review, recurring date and amount tolerances, one-off threshold and proposed cash buffer. Check against the three personas and first live synthetic run.
 - **Detection and suggestion thresholds:** 6 of 13 weeks, $10 a week, 60% real purchase dates, three months between fixed-commitment suggestions, one review in four. Starting values, tuned against the evals.
 - **Eval targets** for categorisation, detection and routing: set after each first baseline run (decision 29).
 - **Model costs:** estimates until Milestone 3 measures them.
@@ -1338,7 +1539,7 @@ Confirmed 2026-12-12 in the architecture session (decision 55). The order is unc
 
 0. **Architecture.** Done on 2026-12-12.
 1. **Skeleton and import.** The repo layout, Compose with Postgres on port 5433, the Makefile (`make dev`, `make test`), Alembic migrations, tests on a database copied from a template, and GitHub Actions. The `ledger` module: the CSV importer (identity rule, file hash, balance-chain check), statement enrichment with the 95% rule, and files that never touch the disk. A small command line for migrating, importing and generating. The full design is under "Milestone 1 in detail". The profile switch, the synthetic generator for both file types (posting lag, planted habits, decoys), `.env.example`, `.gitignore`, a README stub.
-2. **Categorisation and money core.** The seeded taxonomy, structural rules, the merchant table, model tagging of unseen merchants and new transfers, corrections, recurring detection, cycles, budget lines, safe-to-spend and the low-cash projection. `llm.py` with the scripted fake model. Three synthetic personas. Tracing on, eval tiers 1 and 2, and the `categorisation` dataset with its baseline.
+2. **Categorisation and money core.** The seeded taxonomy, structural rules, the merchant table, model tagging of unseen merchants and new transfers, corrections, recurring detection, cycles, budget lines, safe-to-spend and the low-cash projection. `llm.py` with the scripted fake model. Three synthetic personas. Tracing on, eval tiers 1 and 2, and the `categorisation` dataset with its baseline. Budget and goal proposals run with scripted setup answers. See [Milestone 2 in detail](#milestone-2-in-detail-categorisation-and-money-core).
 3. **Single agent and the cycle threads.** One agent with read tools, `threads` and `thread_items`, the six-event contract with generated types, the three-column layout with the phone sheet and links, upload through the composer, and the first `questions` examples with the figure check. Token costs are measured here and replace the estimates.
 4. **Setup interview.** The setup graph and the habit interview graph with their pause cards. The approval middleware with the first write tools. The `interview` dataset.
 5. **Habits loop.** Open types, discovery on upload, suggestions with generate, choose and check, the full upload graph, the review with its per-habit choices, reminder rows (written and logged, not yet sent), cycle close, cycle summaries and the context block. The `discovery`, `suggestions`, `reminders` and `review` datasets.

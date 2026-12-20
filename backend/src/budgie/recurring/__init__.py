@@ -1,6 +1,7 @@
 """Posted evidence for recurring items (decision 111)."""
 
 from collections import defaultdict
+from collections.abc import Collection
 from datetime import date
 from fractions import Fraction
 from statistics import median
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from budgie import accounts, categorise, ledger
-from budgie.cycles.calendar import DAY, Schedule, month
+from budgie.cycles.calendar import DAY, Interval, Schedule, month
 from budgie.model import Model
 
 from .tables import Recurring
@@ -75,15 +76,37 @@ def _match(
 _PHASES = [Schedule(rhythm="monthly", anchor=date(2000, 1, d)) for d in range(1, 32)]
 _PHASES += [Schedule(rhythm="weekly", anchor=date(2000, 1, d)) for d in range(1, 8)]
 _PHASES += [Schedule(rhythm="fortnightly", anchor=date(2000, 1, d)) for d in range(1, 15)]
+# January, May and March start the three quarterly phases. Each has 31 days.
+_PHASES += [
+    Schedule(rhythm="quarterly", anchor=date(2000, m, d)) for m in (1, 5, 3) for d in range(1, 32)
+]
+
+
+def _since(rhythm: Interval, as_of: date) -> date:
+    """Six months of evidence, a year for quarterly bills and two for yearly ones."""
+    return month(as_of, {"quarterly": -12, "yearly": -24}.get(rhythm, -6)) + DAY
+
+
+def _bank(row: ledger.Movement) -> bool:
+    """A bank-initiated payment posts on time. A card purchase can post days later."""
+    return (
+        row.amount_cents > 0
+        or row.memo is not None
+        or row.description.lower().startswith("direct debit ")
+    )
 
 
 def _candidate(rows: list[ledger.Movement], as_of: date, saved: Item | None) -> Item | None:
+    if saved:
+        rows = [r for r in rows if r.posted_date >= _since(saved.rhythm, as_of)]
     if not saved and len(rows) < 3:
         return None
     if not rows:
         assert saved
         missed = tuple(
-            saved.dates(max(saved.next_due, month(as_of, -6) + DAY), as_of - DAY * saved.tolerance)
+            saved.dates(
+                max(saved.next_due, _since(saved.rhythm, as_of)), as_of - DAY * saved.tolerance
+            )
         )
         return saved.model_copy(
             update=dict(
@@ -97,18 +120,27 @@ def _candidate(rows: list[ledger.Movement], as_of: date, saved: Item | None) -> 
     first = rows[0]
     assert first.merchant_id is not None and first.merchant
     income = first.amount_cents > 0
-    bank = income or first.memo is not None or first.description.lower().startswith("direct debit ")
-    tolerance = saved.tolerance if saved else 2 if bank else 4
+    tolerance = saved.tolerance if saved else 2 if _bank(first) else 4
     best = (-1, 0)
     item = None
     for schedule in [saved] if saved else _PHASES:
-        matches = _match(schedule, rows, as_of, tolerance)
+        if schedule.rhythm == "quarterly" and income:
+            continue
+        recent = [r for r in rows if r.posted_date >= _since(schedule.rhythm, as_of)]
+        if not saved and len(recent) < 3:
+            continue
+        matches = _match(schedule, recent, as_of, tolerance)
         if not saved and len(matches) < 3:
             continue
         error = sum(abs((r.posted_date - d).days) for d, r in matches.items())
         if (len(matches), -error) <= best:
             continue
-        start = max(month(as_of, -6) + DAY, min(saved.matches)) if saved else min(matches)
+        # A typed due date has no posted evidence. Absence counts from that date.
+        start = (
+            max(_since(saved.rhythm, as_of), min(saved.matches, default=saved.next_due))
+            if saved
+            else min(matches)
+        )
         missed = tuple(
             d for d in schedule.dates(start, as_of - DAY * tolerance) if d not in matches
         )
@@ -141,7 +173,11 @@ def _candidate(rows: list[ledger.Movement], as_of: date, saved: Item | None) -> 
             amount=amount,
             as_of=as_of,
             last=latest.posted_date if ordered or not saved else saved.last,
-            next_due=schedule.shift(max([*matches, *missed]), 1),
+            next_due=schedule.shift(max([*matches, *missed]), 1)
+            if matches or missed
+            else saved.next_due
+            if saved
+            else as_of,
             missed=missed,
             matches={d: r.id for d, r in matches.items()},
             category=latest.category,
@@ -169,6 +205,7 @@ def detect(session: Session, account_id: int, as_of: date) -> Detection:
     transfers: dict[int, list[ledger.Movement]] = defaultdict(list)
     flows = []
     start = month(as_of, -6) + DAY
+    since = _since("yearly", as_of)
     for row in ledger.movements(session, account_id, through=as_of):
         eligible = row.category not in (
             "excluded",
@@ -182,9 +219,9 @@ def detect(session: Session, account_id: int, as_of: date) -> Detection:
         key = row.merchant_id, row.amount_cents > 0
         if row.source == "user" and not row.override and key in saved:
             corrected[key] = row.category
-        if row.posted_date < start:
+        if row.posted_date < since:
             continue
-        if row.memo is not None and row.source != "user":
+        if row.posted_date >= start and row.memo is not None and row.source != "user":
             transfers[row.merchant_id].append(row)
         if not eligible:
             continue
@@ -248,12 +285,66 @@ def detect(session: Session, account_id: int, as_of: date) -> Detection:
     )
 
 
-def confirm(session: Session, account_id: int, item: Item) -> None:
-    """Only an unchanged candidate from this account can become a recurring item."""
+def _yearly(row: ledger.Movement, as_of: date) -> Item:
+    assert row.merchant_id is not None and row.merchant
+    return Item(
+        merchant_id=row.merchant_id,
+        name=row.merchant,
+        memo=row.memo,
+        kind="subscription" if row.category == "subscriptions" else "commitment",
+        rhythm="yearly",
+        anchor=row.posted_date,
+        amount=-row.amount_cents,
+        last=row.posted_date,
+        next_due=month(row.posted_date, 12),
+        missed=(),
+        as_of=as_of,
+        matches={row.posted_date: row.id},
+        category=row.category,
+        tolerance=2 if _bank(row) else 4,
+    )
+
+
+def yearly(
+    session: Session, account_id: int, as_of: date, categories: Collection[str]
+) -> Item | None:
+    """Suggest a yearly bill from the only charge in these categories in the last year.
+
+    Detection needs three charges, which a yearly bill takes three years to show.
+    """
+    rows = [
+        r
+        for r in ledger.movements(session, account_id, start=month(as_of, -12) + DAY, through=as_of)
+        if r.category in categories and r.amount_cents < 0
+    ]
+    if len(rows) != 1 or rows[0].merchant_id is None:
+        return None
+    return _yearly(rows[0], as_of)
+
+
+def _known(session: Session, account_id: int, item: Item) -> bool:
+    # Detection re-fits a confirmed yearly bill. Only a suggestion needs its charge.
+    if item.rhythm != "yearly" or item.confirmed:
+        return item in detect(session, account_id, item.as_of).items
+    start = month(item.as_of, -12) + DAY
+    rows = ledger.movements(session, account_id, start=start, through=item.as_of)
+    row = next((r for r in rows if r.id in item.matches.values()), None)
+    return row is not None and item == _yearly(row, item.as_of)
+
+
+def confirm(session: Session, account_id: int, item: Item, due: date | None = None) -> None:
+    """Only an unchanged candidate from this account can become a recurring item.
+
+    A yearly bill can take a typed next due date in place of the suggested one.
+    """
     with session.begin_nested():
         accounts.lock(session, account_id)
-        if item not in detect(session, account_id, item.as_of).items:
+        if not _known(session, account_id, item):
             raise ValueError("Unknown or changed recurring item")
+        if due is not None:
+            if item.rhythm != "yearly" or due <= item.as_of:
+                raise ValueError("Only a yearly bill takes a typed due date, after the upload")
+            item = item.model_copy(update={"anchor": due, "next_due": due, "matches": {}})
         if item.confirmed:
             return
         if item.kind == "income" and (item.memo is None or item.category != "income"):

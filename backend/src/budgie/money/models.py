@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import NonNegativeInt
 
-from budgie import cycles, ledger
+from budgie import cycles, ledger, recurring
 from budgie.cycles.calendar import Rhythm
 from budgie.model import Model
 
@@ -62,6 +62,8 @@ class Line(Model):
     kind: Kind
     speed: Speed
     annual: NonNegativeInt
+    # A reserve line with no dated bill can confirm last year's charge as one.
+    suggested: recurring.Item | None = None
 
 
 class Level(Model):

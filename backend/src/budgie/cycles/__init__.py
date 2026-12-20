@@ -20,11 +20,11 @@ class Settings(Model):
     primary: int | None = None
 
     def schedule(self) -> Schedule:
+        # A monthly cycle starts on the payday, so month-end pay funds the
+        # month ahead. A payday past a short month's end falls on its last day.
         anchor = self.payday
         if self.rhythm == "weekly":
             anchor -= DAY * anchor.weekday()
-        if self.rhythm == "monthly":
-            anchor = anchor.replace(day=1)
         return Schedule(rhythm=self.rhythm, anchor=anchor)
 
 

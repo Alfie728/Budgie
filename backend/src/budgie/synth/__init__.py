@@ -1,8 +1,7 @@
-"""The synthetic generator: made-up bank files for a persona.
+"""The synthetic generator: made-up bank files for three personas.
 
-`generate` is the one function other modules call. It builds one true
-history from a seed, then derives the export, the statements and the answer
-key from it (decision 69). Every name and figure is invented.
+`generate` derives the export, statements and answer key from one invented
+history (decision 69). `setup` supplies answers independently (decision 120).
 """
 
 import json
@@ -10,14 +9,17 @@ import random
 from datetime import date, timedelta
 
 from budgie.config import Profile
+from budgie.cycles.calendar import Rhythm
 from budgie.model import Model
-from budgie.synth import persona
+from budgie.synth import households
+from budgie.synth import persona as friday
 from budgie.synth.export import export_csv
 from budgie.synth.history import HistoryRow, TrueEvent, with_balances
+from budgie.synth.setup import setup
 from budgie.synth.statement import statement_pdf
 
 # The persona's two years. The last day is the default as-of date.
-FIRST_DAY, LAST_DAY = persona.START, persona.END
+FIRST_DAY, LAST_DAY = friday.START, friday.END
 
 # The persona's first statement number. Any number would do.
 _FIRST_STATEMENT = 31
@@ -55,7 +57,9 @@ class Generated(Model):
         }
 
 
-def generate(seed: int, as_of: date = LAST_DAY, *, profile: Profile) -> Generated:
+def generate(
+    seed: int, as_of: date = LAST_DAY, *, profile: Profile, persona: Rhythm = "fortnightly"
+) -> Generated:
     """The files a user would have on the as-of date. The same seed gives the same bytes.
 
     `profile` is the profile the caller runs on. The generator refuses the real one,
@@ -68,7 +72,14 @@ def generate(seed: int, as_of: date = LAST_DAY, *, profile: Profile) -> Generate
             f"The as-of date must fall in the persona's two years,"
             f" {_long_date(FIRST_DAY)} to {_long_date(LAST_DAY)}."
         )
-    history = with_balances(persona.plan(random.Random(seed)), persona.OPENING_CENTS)
+    planners = {
+        "fortnightly": friday.plan,
+        "weekly": households.weekly,
+        "monthly": households.monthly,
+    }
+    if persona not in planners:
+        raise ValueError("Unknown synthetic persona")
+    history = with_balances(planners[persona](random.Random(seed)), friday.OPENING_CENTS)
     rows = [row for row in history if row.event.posted_date <= as_of]
     return Generated(
         as_of=as_of,
@@ -81,8 +92,8 @@ def generate(seed: int, as_of: date = LAST_DAY, *, profile: Profile) -> Generate
 def _monthly_statements(rows: list[HistoryRow], as_of: date) -> list[Statement]:
     """A statement for each calendar month of posted rows that is over by the as-of date."""
     statements: list[Statement] = []
-    opening = persona.OPENING_CENTS
-    start = persona.START
+    opening = friday.OPENING_CENTS
+    start = friday.START
     while True:
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
         if end > as_of:
@@ -112,4 +123,5 @@ __all__ = [
     "Statement",
     "TrueEvent",
     "generate",
+    "setup",
 ]

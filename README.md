@@ -49,6 +49,14 @@ make import   # import it into the synthetic database
 
 `make synth SEED=2` gives a different history, and the same seed always gives the same files. `make synth AS_OF=2026-03-02` gives the files someone would have on that day. Run it for two Mondays in a row, importing after each, to see overlapping weekly exports add only what is new. The generator refuses to run on the real profile.
 
+The default persona is paid fortnightly on Fridays. `make synth PERSONA=weekly` and `make synth PERSONA=monthly` write separate histories under `data/synthetic-weekly/` and `data/synthetic-monthly/`. Use a fresh synthetic account for each history. The default `make import` still reads only `data/synthetic/`.
+
+### From synthetic files to a confirmed plan
+
+`backend/tests/synth/test_setup.py` runs all three examples offline on isolated accounts. It uses seed 7 and an export as of 16 November 2026. After importing that export, call `synth.setup(session, account_id, persona, as_of)` outside a transaction with the invented identity settings from the test. It runs the scripted tagger and confirms recurring items, the budget and the goal. Commit the confirmations in the caller. The script expects the cases in that fresh export and never reads `truth.json`.
+
+The examples then import the overlapping 25 November export and the October statement twice. Read the saved account with `money.overview(session, account_id, as_of)`. Pass the simulated upload date of the latest new export, keeping it unchanged for a repeat or a late statement. Amounts are in cents. A negative remaining allowance is a shortfall. Check `missing` and `gaps` when safe-to-spend or the projection is unavailable (decisions 112 and 117–120).
+
 ## Import a bank file
 
 ```sh

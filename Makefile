@@ -29,9 +29,11 @@ lint: ## ruff and mypy
 	$(UV_RUN) mypy
 
 SYNTH_DIR := data/synthetic
+PERSONA := fortnightly
+SYNTH_OUT := $(SYNTH_DIR)$(if $(filter weekly monthly,$(PERSONA)),-$(PERSONA))
 
-synth: ## Write a synthetic export, statements and answer key into data/synthetic/
-	$(BUDGIE) synth --out "$(CURDIR)/$(SYNTH_DIR)" $(if $(SEED),--seed $(SEED)) $(if $(AS_OF),--as-of $(AS_OF))
+synth: ## Write a synthetic export, statements and answer key for the selected persona
+	$(BUDGIE) synth --out "$(CURDIR)/$(SYNTH_OUT)" --persona "$(PERSONA)" $(if $(SEED),--seed $(SEED)) $(if $(AS_OF),--as-of $(AS_OF))
 
 # With no FILE, the synthetic profile imports what `make synth` wrote. The real profile
 # always needs a FILE, which can be a folder.
