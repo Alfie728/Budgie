@@ -44,6 +44,11 @@ class _Line(Model):
 
 def find_gaps(rows: Iterable[Row]) -> list[Gap]:
     """Gaps over all of an account's rows, given in any order."""
+    return trace(rows)[0]
+
+
+def trace(rows: Iterable[Row]) -> tuple[list[Gap], int | None]:
+    """The closing balance is known only if every possible ordering agrees."""
     days: dict[date, list[tuple[int, int]]] = {}
     for row in rows:
         step = (row.balance_cents - row.amount_cents, row.balance_cents)
@@ -66,7 +71,7 @@ def find_gaps(rows: Iterable[Row]) -> list[Gap]:
                 carried_on = line.starts  # carry on from the day's own starting point
             closing = carried_on if line.end is None else frozenset({line.end})
         day_before = day
-    return gaps
+    return gaps, next(iter(closing)) if closing and len(closing) == 1 else None
 
 
 def _line_up(steps: list[tuple[int, int]]) -> _Line | None:

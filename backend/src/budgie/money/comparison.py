@@ -9,6 +9,7 @@ from budgie import ledger, recurring
 from budgie.cycles.calendar import DAY
 from budgie.model import Model
 
+from .models import Plan
 from .store import plan
 from .tables import Goal
 
@@ -18,6 +19,7 @@ class Comparison(Model):
     start: date
     planned: int | None
     actual: int
+    difference: int | None
     complete: bool
     last_posted: date | None
     gaps: tuple[ledger.Gap, ...]
@@ -30,6 +32,19 @@ def compare(session: Session, account_id: int, as_of: date) -> dict[str, Compari
     current = plan(session, account_id, as_of)
     if not current:
         raise ValueError("No confirmed plan")
+    totals = ledger.category_totals(session, account_id, current.cycle.start, as_of + DAY)
+    report = recurring.detect(session, account_id, as_of)
+    return comparisons(session, account_id, current, report, totals)
+
+
+def comparisons(
+    session: Session,
+    account_id: int,
+    current: Plan,
+    report: recurring.Detection,
+    cycle_totals: dict[str, int],
+) -> dict[str, Comparison]:
+    as_of = report.as_of
     cycle = current.cycle
     first = session.scalar(select(func.min(Goal.effective)).where(Goal.account_id == account_id))
     assert first
@@ -56,11 +71,9 @@ def compare(session: Session, account_id: int, as_of: date) -> dict[str, Compari
                     else None
                 )
         day = period.cycle.end
-    report = recurring.detect(session, account_id, as_of)
-    totals = {
-        start: ledger.category_totals(session, account_id, start, as_of + DAY)
-        for start in ({year, cycle.start} if reserves else {cycle.start})
-    }
+    totals = {cycle.start: cycle_totals}
+    if reserves and year != cycle.start:
+        totals[year] = ledger.category_totals(session, account_id, year, as_of + DAY)
     rows = ledger.movements(session, account_id, start=cycle.start - DAY * 4, through=as_of)
     by_id = {r.id: r for r in rows}
     result = {}
@@ -102,6 +115,7 @@ def compare(session: Session, account_id: int, as_of: date) -> dict[str, Compari
             start=start,
             planned=planned,
             actual=actual,
+            difference=planned - actual if planned is not None else None,
             complete=complete,
             gaps=tuple(g for g in report.gaps if g.before >= start and g.after <= as_of),
             last_posted=report.last_posted,

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from budgie.model import Model
 
-from .chain import Gap, find_gaps
+from .chain import Gap, trace
 from .tables import Transaction
 
 
@@ -67,6 +67,7 @@ class Coverage(Model):
     first: date | None
     last: date | None
     gaps: tuple[Gap, ...]
+    closing: int | None
 
     def covers(self, start: date, end: date) -> bool:
         return bool(
@@ -85,10 +86,12 @@ def coverage(session: Session, account_id: int, as_of: date) -> Coverage:
         .where(Transaction.account_id == account_id, Transaction.posted_date <= as_of)
         .order_by(Transaction.posted_date)
     ).all()
+    gaps, closing = trace(rows)
     return Coverage(
+        closing=closing,
         first=rows[0].posted_date if rows else None,
         last=rows[-1].posted_date if rows else None,
-        gaps=tuple(find_gaps(rows)),
+        gaps=tuple(gaps),
     )
 
 
@@ -116,15 +119,18 @@ def daily_totals(session: Session, account_id: int, start: date, end: date) -> l
 def category_totals(session: Session, account_id: int, start: date, end: date) -> dict[str, int]:
     """Signed totals for a half-open interval, including refunds on their posted dates."""
     t = Transaction
+    # Unresolved debits reduce the flexible allowance even before the first
+    # categorisation pass. An unidentified credit cannot increase it.
+    category = func.coalesce(t.category, "uncategorised")
     rows = session.execute(
-        select(t.category, func.sum(t.amount_cents))
+        select(category, func.sum(t.amount_cents))
         .where(
             t.account_id == account_id,
             t.posted_date >= start,
             t.posted_date < end,
-            t.category.is_not(None),
+            t.category.is_not(None) | (t.amount_cents < 0),
         )
-        .group_by(t.category)
+        .group_by(category)
     )
     return {category: int(cents) for category, cents in rows if category is not None}
 

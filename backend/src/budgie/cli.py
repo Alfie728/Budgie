@@ -12,6 +12,7 @@ from sqlalchemy.exc import ArgumentError, OperationalError, ProgrammingError, SQ
 from sqlalchemy.orm import Session
 
 from budgie import accounts, categorise, config, db, llm, synth
+from budgie.cycles.calendar import Rhythm
 from budgie.ledger import (
     ImportResult,
     InvalidFile,
@@ -41,6 +42,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "synth", help="write a synthetic export, statements and answer key"
     )
     synth_command.add_argument("--out", type=Path, required=True, help="the folder to write to")
+    synth_command.add_argument(
+        "--persona", choices=("weekly", "fortnightly", "monthly"), default="fortnightly"
+    )
     synth_command.add_argument("--seed", type=int, default=1, help="the same seed, the same files")
     synth_command.add_argument(
         "--as-of",
@@ -59,7 +63,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail(str(error), status=2)
 
     if args.command == "synth":
-        return _synth(settings, args.out, args.seed, args.as_of)
+        return _synth(settings, args.out, args.seed, args.as_of, args.persona)
     try:
         engine = db.engine(settings.database_url.get_secret_value())
     except (ArgumentError, ValueError):
@@ -95,9 +99,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         engine.dispose()
 
 
-def _synth(settings: config.Settings, out: Path, seed: int, as_of: date) -> int:
+def _synth(settings: config.Settings, out: Path, seed: int, as_of: date, persona: Rhythm) -> int:
     try:
-        generated = synth.generate(seed, as_of, profile=settings.profile)
+        generated = synth.generate(seed, as_of, profile=settings.profile, persona=persona)
     except (synth.RealProfileRefused, ValueError) as error:
         return _fail(str(error), status=2)
     out.mkdir(parents=True, exist_ok=True)

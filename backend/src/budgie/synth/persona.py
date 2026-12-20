@@ -12,6 +12,7 @@ from budgie.synth.history import (
     Kind,
     Label,
     Planned,
+    Plant,
     TrueEvent,
     card_posting,
     is_posting_day,
@@ -118,6 +119,51 @@ MUSIC_CENTS, MUSIC_RISEN_CENTS, MUSIC_RISES = 1299, 1399, date(2025, 8, 1)
 _LAST_IN_DAY = date.max.toordinal() + 1
 
 
+def _card_plant(merchant: Merchant, label: Label) -> Plant:
+    brand = merchant.export.removeprefix("Refund ").split(" (")[0]
+    if label == "subscription":
+        return Plant(
+            brand=brand, category="subscriptions", merchant_type="subscription", schedule="monthly"
+        )
+    if merchant == GROCER:
+        return Plant(brand=brand, category="groceries", merchant_type="grocer")
+    if merchant == ELECTRONICS:
+        return Plant(brand=brand, category="shopping", merchant_type="electronics")
+    types = {
+        "habit: tea": "tea_and_boba",
+        "habit: food delivery": "food_delivery",
+        "habit: fast food": "fast_food",
+        "decoy: holiday week": "restaurant",
+    }
+    return Plant(brand=brand, category="eating_out", merchant_type=types.get(label, "cafe"))
+
+
+_SAVINGS = Plant(brand="Savings", category="savings", pair=("Savings", ""))
+_PLANTS = {
+    "income": Plant(brand="Example Works Pty Ltd", category="income", schedule="fortnightly"),
+    "rent": Plant(
+        brand="Example Realty",
+        category="rent_or_mortgage",
+        pair=("Example Realty", "rent"),
+        schedule="fortnightly",
+    ),
+    "awkward: own account": _SAVINGS,
+    "awkward: overdraw fee": Plant(brand="Overdrawn Fee", category="bank_fees_and_interest"),
+    "awkward: comma": Plant(
+        brand="Sam Example", category="eating_out", pair=("Sam Example", "dinner, drinks")
+    ),
+    "decoy: weekly charge": Plant(
+        brand="Example Gym", category="fitness", merchant_type="gym", schedule="weekly"
+    ),
+    "subscription": Plant(
+        brand="Example Streaming",
+        category="subscriptions",
+        merchant_type="subscription",
+        schedule="monthly",
+    ),
+}
+
+
 class _Planner:
     """Collects the persona's events, each in a fixed order within its posting day."""
 
@@ -135,6 +181,7 @@ class _Planner:
         first = (purchases[0][0].toordinal(), len(self.planned))
         for position, (purchased, merchant, amount_cents) in enumerate(purchases):
             event = TrueEvent(
+                **_card_plant(merchant, label).model_dump(),
                 purchase_date=purchased,
                 posted_date=posted,
                 kind="card",
@@ -167,6 +214,7 @@ class _Planner:
         assert is_posting_day(day), "only card purchases happen on a Sunday or Monday"
         self._add(
             TrueEvent(
+                **_PLANTS[label].model_dump(),
                 purchase_date=day,
                 posted_date=day,
                 kind=kind,
@@ -212,6 +260,7 @@ def _sweeps_to_savings(planned: list[Planned]) -> list[Planned]:
         amount = (balance - KEEP_CENTS) // 5000 * 5000
         if _fortnight_day(day) == _DAY_AFTER_PAYDAY and amount > 0:
             event = TrueEvent(
+                **_SAVINGS.model_dump(),
                 purchase_date=day,
                 posted_date=day,
                 kind="transfer",

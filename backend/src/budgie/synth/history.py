@@ -13,6 +13,11 @@ from budgie.model import Model
 Kind = Literal["card", "transfer", "pay", "direct-debit", "fee"]
 # What an event was planted as. Evals score detection against these.
 Label = Literal[
+    "registration",
+    "refund",
+    "bonus",
+    "meal",
+    "quarterly bill",
     "income",
     "rent",
     "habit: food delivery",
@@ -38,7 +43,15 @@ _CARD_LAG_WEIGHTS = (1, 6, 3, 1, 1)
 _NO_POSTING = (calendar.SUNDAY, calendar.MONDAY)
 
 
-class TrueEvent(Model):
+class Plant(Model):
+    brand: str
+    category: str
+    merchant_type: str | None = None
+    pair: tuple[str, str] | None = None
+    schedule: Literal["weekly", "fortnightly", "monthly", "quarterly", "yearly"] | None = None
+
+
+class TrueEvent(Plant):
     """One thing the persona did, as the answer key records it."""
 
     purchase_date: date
