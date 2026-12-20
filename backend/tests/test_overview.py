@@ -314,6 +314,35 @@ def test_a_large_scheduled_debit_does_not_erase_another_lines_allowance(
     assert [cut.slug for cut in cash.cuts] == ["groceries", "fitness", "utilities"]
 
 
+def test_last_years_registration_suggests_a_yearly_bill_with_a_typed_date(
+    session: Session, account_id: int
+) -> None:
+    roads = "Direct Debit 000555 Mock Roads"
+    upload(session, account_id, [(-361, roads, -52000)] + [(d, PAY, 180000) for d in (-28, -14, 0)])
+    paid = next(r for r in ledger.movements(session, account_id) if r.merchant == "Mock Roads")
+    categorise.correct(session, account_id, paid.id, "car_insurance_and_registration")
+    choices = money.Choices(rhythm="weekly", income=90000)
+    for item in recurring.detect(session, account_id, MONDAY).items:
+        recurring.confirm(session, account_id, item)
+    draft = money.propose(session, account_id, MONDAY, choices)
+    (line,) = (line for line in draft.lines if line.slug == "car_insurance_and_registration")
+    # Last year's charge posted on 6 March 2025. The bank now says the 7th.
+    suggested = line.suggested
+    assert suggested and (suggested.next_due, suggested.amount) == (date(2026, 3, 6), 52000)
+    with pytest.raises(ValueError, match="after the upload"):
+        recurring.confirm(session, account_id, suggested, due=MONDAY)
+    recurring.confirm(session, account_id, suggested, due=MONDAY + 5 * DAY)
+    approve(session, account_id, choices, target=60000)
+    approved = money.plan(session, account_id, MONDAY)
+    assert approved and approved.lines["car_insurance_and_registration"].kind == "reserve"
+    assert approved.lines["car_insurance_and_registration"].amount == 1000
+    before = money.overview(session, account_id, MONDAY)
+    assert before.projection and before.projection.charges == 52000
+    upload(session, account_id, [(5, roads, -52000)], closing=148000)
+    after = money.overview(session, account_id, MONDAY + 5 * DAY)
+    assert after.projection and after.projection.charges == 0
+
+
 def test_overview_includes_unresolved_debits_even_before_the_next_tagging_run(
     session: Session, account_id: int
 ) -> None:

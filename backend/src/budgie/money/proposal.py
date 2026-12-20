@@ -68,13 +68,19 @@ def _lines(
                 weeks[(total.day - evidence.start).days // 7] -= total.cents
         bills = [i for i in evidence.items if i.category in categories and i.kind != "income"]
         fixed = sum(i.amount * PER_YEAR[i.rhythm] for i in bills)
+        # Confirmed bills due less often than monthly give the reserve its annual cost.
+        occasional = bool(bills) and all(i.rhythm in ("quarterly", "yearly") for i in bills)
         matched = {key for bill in bills for key in bill.matches.values()}
         mixed = bool(bills) and any(
             r.category in categories and r.amount_cents < 0 and r.id not in matched
             for r in evidence.rows
         )
         default: Kind = "flexible"
-        if slug in choices.annual or (registration in categories and slug != "other" and not fixed):
+        if (
+            slug in choices.annual
+            or occasional
+            or (registration in categories and slug != "other" and not fixed)
+        ):
             default = "reserve"
         elif fixed and "uncategorised" not in categories and not mixed:
             default = "fixed"
@@ -85,7 +91,10 @@ def _lines(
             annual = fixed
         elif kind == "reserve":
             annual = choices.annual.get(
-                slug, max(0, sum(evidence.annual_totals.get(c, 0) for c in categories))
+                slug,
+                fixed
+                if occasional
+                else max(0, sum(evidence.annual_totals.get(c, 0) for c in categories)),
             )
         else:
             annual = max(0, sum(weeks) * 4)
@@ -95,7 +104,12 @@ def _lines(
         amount: int | None = spread(annual, cycle, period_index(since, cycle))
         if kind == "flexible" and not evidence.complete and slug != "other":
             amount = None
-        if kind == "reserve" and not evidence.year_complete and slug not in choices.annual:
+        if (
+            kind == "reserve"
+            and not evidence.year_complete
+            and slug not in choices.annual
+            and not occasional
+        ):
             amount = None
         if mixed and slug not in choices.kinds:
             amount = None
@@ -144,9 +158,16 @@ def _settings(regular: list[recurring.Item], choices: Choices) -> cycles.Setting
         )
         if not primary:
             raise ValueError("Choose a confirmed primary payer")
+        rhythm = choices.rhythm or primary.rhythm
+        assert rhythm != "quarterly" and rhythm != "yearly", "Pay is weekly to monthly"
+        payday = choices.payday or primary.last
+        # More frequent pay drifts through the month, so its monthly budget
+        # keeps calendar months.
+        if rhythm == "monthly" and primary.rhythm != "monthly":
+            payday = payday.replace(day=1)
         settings = cycles.Settings(
-            rhythm=choices.rhythm or primary.rhythm,
-            payday=choices.payday or primary.last,
+            rhythm=rhythm,
+            payday=payday,
             primary=primary.merchant_id,
             buffer=0,
         )
@@ -234,7 +255,14 @@ def propose(
         year_complete=coverage.covers(year_start, year_end),
         totals=totals,
     )
-    lines = _lines(spending, evidence, full, choices, prior)
+    lines = [
+        line.model_copy(
+            update={"suggested": recurring.yearly(session, account_id, as_of, line.categories)}
+        )
+        if line.kind == "reserve" and not line.fixed_annual
+        else line
+        for line in _lines(spending, evidence, full, choices, prior)
+    ]
     buffer = (
         round(Fraction(sum(line.annual for line in lines if line.kind == "flexible"), 52))
         if complete

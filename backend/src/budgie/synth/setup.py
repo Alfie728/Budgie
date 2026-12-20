@@ -18,12 +18,14 @@ class _Choices(Model):
     confirm: tuple[str, ...]
     budget: money.Choices
     goal: money.Selection
+    # Reserve lines whose suggested yearly bill setup accepts.
+    yearly: tuple[str, ...] = ()
 
 
 _WEEKLY = _Choices(
     destination="Week Pot",
     correction=("Sample Bean", "eating_out"),
-    confirm=("Sample Press", "Jo Sample"),
+    confirm=("Sample Press", "Jo Sample", "Mock Water"),
     budget=money.Choices(
         income=100000,
         annual={"utilities": 104000},
@@ -39,10 +41,10 @@ _MONTHLY = _Choices(
     confirm=("Example Forge", "Mock Flats"),
     budget=money.Choices(
         income=320000,
-        annual={"car_insurance_and_registration": 54000},
         amounts={"rideshare_and_taxi": 18000, "shopping": 10000},
     ),
     goal=money.Selection(target=130000, buffer=10000),
+    yearly=("car_insurance_and_registration",),
 )
 
 
@@ -167,4 +169,10 @@ def setup(session: Session, account_id: int, persona: Rhythm, as_of: date) -> No
         (item,) = (i for i in report.items if i.name == name and i.memo in (None, "rent"))
         recurring.confirm(session, account_id, item)
     draft = money.propose(session, account_id, as_of, choices.budget)
+    if choices.yearly:
+        for line in draft.lines:
+            if line.slug in choices.yearly:
+                assert line.suggested, "No yearly bill to suggest"
+                recurring.confirm(session, account_id, line.suggested)
+        draft = money.propose(session, account_id, as_of, choices.budget)
     money.confirm(session, account_id, money.review(draft, choices.goal))

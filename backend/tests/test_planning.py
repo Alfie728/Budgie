@@ -37,6 +37,16 @@ def test_month_end_survives_leap_february_and_shifted_card_postings(
     assert bill.missed == ()
 
 
+def test_quarterly_bill_is_fitted_over_a_year(session: Session, account_id: int) -> None:
+    dates = [date(2025, 11, 29), date(2026, 2, 28), date(2026, 5, 30), date(2026, 8, 29)]
+    history(session, account_id, [(d, "Direct Debit 000777 Mock Water", -26000) for d in dates])
+    (bill,) = recurring.detect(session, account_id, date(2026, 11, 16)).items
+    assert (bill.rhythm, bill.amount, bill.next_due) == ("quarterly", 26000, date(2026, 11, 29))
+    assert bill.missed == ()
+    # By mid-March only two bills have posted, too few for any rhythm.
+    assert not recurring.detect(session, account_id, date(2026, 3, 15)).items
+
+
 def test_fit_uses_whole_occurrences_and_amounts_by_pair_and_direction(
     session: Session, account_id: int
 ) -> None:
@@ -140,16 +150,17 @@ def test_schedule_changes_only_after_the_current_cycle(session: Session, account
     weekly = cycles.Settings(rhythm="weekly", payday=day, buffer=10000)
     cycles.configure(session, account_id, day, weekly)
     assert cycles.at(session, account_id, day).start == date(2024, 2, 12)
-    monthly = cycles.Settings(rhythm="monthly", payday=day, buffer=20000)
+    # A monthly cycle starts on its payday. The 31st falls on 29 February in 2024.
+    monthly = cycles.Settings(rhythm="monthly", payday=date(2024, 1, 31), buffer=20000)
     transition = cycles.configure(session, account_id, day, monthly)
-    assert (transition.start, transition.end) == (date(2024, 2, 19), date(2024, 3, 1))
-    assert transition.share(29000) == 11000
-    assert cycles.at(session, account_id, date(2024, 2, 29)) == transition
+    assert (transition.start, transition.end) == (date(2024, 2, 19), date(2024, 2, 29))
+    assert transition.share(29000) == 10000
+    assert cycles.at(session, account_id, date(2024, 2, 28)) == transition
     march = cycles.at(session, account_id, transition.end)
-    assert march.end == date(2024, 4, 1)
+    assert (march.start, march.end) == (date(2024, 2, 29), date(2024, 3, 31))
     fortnightly = cycles.Settings(rhythm="fortnightly", payday=day, buffer=30000)
     short = cycles.configure(session, account_id, march.start, fortnightly)
-    assert short.end == date(2024, 4, 12) and short.share(14000) == 11000
+    assert short.end == date(2024, 4, 12) and short.share(14000) == 12000
     assert cycles.at(session, account_id, short.end).end == date(2024, 4, 26)
     assert cycles.at(session, account_id, transition.start - timedelta(days=1)).settings == weekly
     assert cycles.at(session, account_id, day) == cycles.previous(session, account_id, transition)

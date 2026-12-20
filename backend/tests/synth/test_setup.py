@@ -75,8 +75,11 @@ def test_weekly_files_to_confirmed_plan(session: Session, account_id: int) -> No
     assert (result.income, result.saved, result.target) == (100000, 35000, 35000)
     assert result.safe_to_spend and result.safe_to_spend.remaining == 22478
     assert result.next_payday == date(2026, 12, 1)
-    # Remaining $224.78 plus one day of the next $230 week.
-    assert result.projection and result.projection.balance == 1309837
+    # $13,356.01 less the $260 quarterly water bill due 29 Nov, and $257.64 to
+    # spend: the remaining $224.78 plus one day of the next $230 week.
+    cash = result.projection
+    assert cash and (cash.closing, cash.charges, cash.flexible) == (1335601, 26000, 25764)
+    assert cash.balance == 1283837
 
 
 def test_monthly_files_to_confirmed_plan_and_low_cash(session: Session, account_id: int) -> None:
@@ -88,12 +91,23 @@ def test_monthly_files_to_confirmed_plan_and_low_cash(session: Session, account_
         "shopping": (10000, -9000, 19000),
         "other": (0, 0, 0),
     }
-    assert (result.income, result.saved, result.target) == (0, 151773, 130000)
-    assert result.safe_to_spend and result.safe_to_spend.remaining == -285790
+    # The cycle starts on the 31 Oct payday, so that pay funds November.
+    assert (result.start, result.end) == (date(2026, 10, 31), date(2026, 11, 30))
+    assert (result.income, result.saved, result.target) == (320000, 151773, 130000)
+    # $3,200 less $1,300 saving, $1,500 rent, $45 reserve and $12.90 spent.
+    assert result.safe_to_spend and result.safe_to_spend.remaining == 34210
     assert result.next_payday == date(2026, 11, 30)
-    # Four of the five remaining days before pay. $167.10 less $213.68.
+    # The cycle ends at payday, so all $267.10 left to spend falls before it.
+    # $167.10 less $267.10 is -$100, $200 short of the $100 buffer. The 22 Nov
+    # registration has posted, so it is not deducted again.
     cash = result.projection
-    assert cash and (cash.balance, cash.gap) == (-4658, 14658)
+    assert cash and (cash.charges, cash.flexible) == (0, 26710)
+    assert (cash.balance, cash.gap) == (-10000, 20000)
+    # On 16 Nov the dated registration is still to come: $759.57 less the
+    # $540 bill and $319.57 to spend gives the same -$100.
+    early = money.overview(session, account_id, FIRST).projection
+    assert early and (early.closing, early.charges, early.flexible) == (75957, 54000, 31957)
+    assert early.balance == -10000
 
 
 def test_friday_files_to_confirmed_plan(session: Session, account_id: int) -> None:
