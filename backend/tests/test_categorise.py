@@ -170,9 +170,32 @@ def shops_in_order(names: list[str]) -> list[llm.Case]:
 
 
 def answer(
-    i: int = 1, category: str = "eating_out", confidence: str = "high", kind: object = "fast_food"
+    i: int = 1, category: str = "eating_out", confidence: object = 1.0, kind: object = "fast_food"
 ) -> dict[str, object]:
     return dict(id=i, category=category, confidence=confidence, merchant_type=kind)
+
+
+def test_only_payees_can_omit_the_type_in_a_mixed_batch(session: Session, account_id: int) -> None:
+    ledger.import_file(session, account_id, export("MQR PTY LTD", "Transfer To Pat NetBank dinner"))
+    cases = [
+        llm.Case(id=1, merchant="MQR PTY LTD"),
+        llm.Case(id=2, payee="Pat", direction="out", memo="dinner"),
+    ]
+    transfer = answer(2, kind=None)
+    missing = answer(1, "uncategorised", confidence=0.1, kind=None)
+    invalid = llm.Scripted([(cases, {"answers": [missing, transfer]})])
+    rejected = categorise.run(session, account_id, invalid)
+    assert all(r.failure == "invalid" and r.answer is None for r in rejected.rows)
+
+    # The low-confidence example in the prompt must itself pass production validation.
+    system, _ = llm._prompt(invalid.requests[0])
+    proposal = llm.UNIDENTIFIED
+    assert proposal.model_dump_json() in system
+    uncertain = answer(1, "uncategorised", confidence=0.1, kind=proposal)
+    valid = llm.Scripted([(cases, {"answers": [uncertain, transfer]})])
+    accepted = categorise.run(session, account_id, valid)
+    assert all(r.answer is not None and r.failure is None for r in accepted.rows)
+    assert [p.slug for p in categorise.proposals(session, account_id)] == [proposal.key()]
 
 
 def test_scripted_tag_once_per_key_and_later_lookup(session: Session, account_id: int) -> None:
@@ -199,38 +222,54 @@ def test_scripted_tag_once_per_key_and_later_lookup(session: Session, account_id
             )
         ]
     )
-    assert categorise.run(session, account_id, model).pending == 2
+    result = categorise.run(session, account_id, model)
+    assert result.pending == 2
     model.assert_done()
     first = ledger.movements(session, account_id)
+    assert [r.row for r in result.rows] == first
+    assert [r.sent for r in result.rows] == [False, True, True, True, False]
+    assert [r.answer.id if r.answer else None for r in result.rows] == [None, 2, 1, 3, None]
+    assert all(r.failure is None for r in result.rows)
+    rent = result.rows[1]
+    assert rent.answer and rent.answer.category == "savings"
     assert [r.source for r in first] == [None, None, "model", "model", "merchant"]
     assert first[1].category == "uncategorised"
     session.commit()
     ledger.import_file(session, account_id, export("Sample Cafe", day=10))
-    categorise.run(session, account_id, llm.Scripted([]))
+    lookup = categorise.run(session, account_id, llm.Scripted([]))
+    assert all(not r.sent and r.answer is None and r.failure is None for r in lookup.rows)
     rows = ledger.movements(session, account_id)
     assert rows[:-1] == first and rows[-1].source == "merchant"
     assert rows[-1].category == "eating_out"
 
 
 @pytest.mark.parametrize(
-    "bad",
+    "bad, failure",
     [
-        TimeoutError(),
-        llm.Reply(stop_reason="refusal", result={"answers": [answer(), answer(2)]}),
-        llm.Reply(stop_reason="max_tokens", result={"answers": [answer(), answer(2)]}),
-        None,
-        {"answers": [answer(), answer()]},
-        {"answers": [answer(), answer(3)]},
-        {"answers": [answer()]},
-        {"answers": [answer(), answer(2, "bogus")]},
-        {"answers": [answer(), answer(2, kind="unknown")]},
-        {"answers": [answer(), answer(2, confidence="certain")]},
-        {"answers": [answer(), dict(answer(2), id="2")]},
-        {"answers": [answer(), dict(answer(2), extra="unexpected")]},
+        (TimeoutError(), "timeout"),
+        (llm.BatchFailure("provider"), "provider"),
+        (llm.Reply(stop_reason="refusal", result={"answers": [answer(), answer(2)]}), "refusal"),
+        (
+            llm.Reply(stop_reason="max_tokens", result={"answers": [answer(), answer(2)]}),
+            "truncated",
+        ),
+        (None, "invalid"),
+        ({"answers": [answer(), answer()]}, "invalid"),
+        ({"answers": [answer(), answer(3)]}, "invalid"),
+        ({"answers": [answer()]}, "invalid"),
+        ({"answers": [answer(), answer(2, "bogus")]}, "invalid"),
+        ({"answers": [answer(), answer(2, kind="unknown")]}, "invalid"),
+        ({"answers": [answer(), answer(2, confidence="0.7")]}, "invalid"),
+        ({"answers": [answer(), answer(2, confidence=True)]}, "invalid"),
+        ({"answers": [answer(), answer(2, confidence=-0.01)]}, "invalid"),
+        ({"answers": [answer(), answer(2, confidence=1.01)]}, "invalid"),
+        ({"answers": [answer(), answer(2, confidence=float("nan"))]}, "invalid"),
+        ({"answers": [answer(), dict(answer(2), id="2")]}, "invalid"),
+        ({"answers": [answer(), dict(answer(2), extra="unexpected")]}, "invalid"),
     ],
 )
 def test_failed_second_batch_can_resume_without_repeating_first(
-    session: Session, account_id: int, bad: object
+    session: Session, account_id: int, bad: object, failure: llm.Failure
 ) -> None:
     shops = [f"Shop {i:02}" for i in range(27)]
     ledger.import_file(session, account_id, export(*shops))
@@ -242,6 +281,9 @@ def test_failed_second_batch_can_resume_without_repeating_first(
     )
     result = categorise.run(session, account_id, model)
     assert result.failed_batches == 1 and result.pending == 2
+    assert all(r.sent for r in result.rows)
+    assert all(r.failure == failure and r.answer is None for r in result.rows[:2])
+    assert all(r.failure is None and r.answer for r in result.rows[2:])
     model.assert_done()
     retry = llm.Scripted([(shops_in_order(shops[25:]), {"answers": [answer(), answer(2)]})])
     assert categorise.run(session, account_id, retry).pending == 0
@@ -249,7 +291,10 @@ def test_failed_second_batch_can_resume_without_repeating_first(
     assert len(ledger.movements(session, account_id)) == 27
 
 
-def test_a_concurrent_correction_wins_outside_the_call(session: Session, account_id: int) -> None:
+@pytest.mark.parametrize("timeout", [False, True])
+def test_a_concurrent_correction_wins_outside_the_call(
+    session: Session, account_id: int, timeout: bool
+) -> None:
     ledger.import_file(session, account_id, export("Sample Cafe"))
     row = ledger.movements(session, account_id)[0]
     session.commit()
@@ -261,9 +306,17 @@ def test_a_concurrent_correction_wins_outside_the_call(session: Session, account
                 categorise.correct(other, account_id, row.id, "shopping")
             return super().tag(request)
 
-    model = DuringCall([(shops_in_order(["Sample Cafe"]), {"answers": [answer()]})])
-    categorise.run(session, account_id, model)
+    reply = TimeoutError() if timeout else {"answers": [answer()]}
+    model = DuringCall([(shops_in_order(["Sample Cafe"]), reply)])
+    result = categorise.run(session, account_id, model)
     saved = ledger.movements(session, account_id)[0]
+    (observed,) = result.rows
+    assert observed.row == saved
+    assert result.pending == 0 and observed.sent
+    if timeout:
+        assert observed.failure == "timeout" and observed.answer is None
+    else:
+        assert observed.answer and observed.answer.category == "eating_out"
     assert (saved.category, saved.source) == ("shopping", "user")
     with pytest.raises(ValueError):
         categorise.run(session, account_id, model)
@@ -318,18 +371,19 @@ def test_private_fields_never_reach_the_tagger(
 
 
 def test_review_week_caps_distinct_cases_even_after_acceptance(
-    session: Session, account_id: int
+    session: Session, account_id: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("BUDGIE_REVIEW_CUTOFF", "0.5")
     shops = ["Bistro", "Cafe", "Diner", "Grill", "Kitchen", "Pizzeria"]
     ledger.import_file(session, account_id, export(*shops, "Cafe", "Transfer To Pat rent"))
     model = llm.Scripted(
-        [(shops_in_order(shops), {"answers": [answer(i, confidence="low") for i in range(1, 7)]})]
+        [(shops_in_order(shops), {"answers": [answer(i, confidence=0.2) for i in range(1, 7)]})]
     )
     assert categorise.run(session, account_id, model).pending == 1
     monday = date(2026, 12, 7)
     cases = categorise.review(session, account_id, monday)
     assert len(cases) == 5 and cases[0].reason == "unresolved"
-    assert cases[1].confidence == "low" and cases[1].category == "eating_out"
+    assert cases[1].confidence == 0.2 and cases[1].category == "eating_out"
     assert (
         sum(
             r.amount_cents
@@ -505,3 +559,152 @@ def test_identity_variants_stay_local(session: Session, account_id: int) -> None
         ),
     )
     assert categorise.run(session, account_id, llm.Scripted([])).pending == 3
+
+
+def test_failed_call_leaves_later_rows_unsent(session: Session, account_id: int) -> None:
+    shops = [f"Shop {i:02}" for i in range(26)]
+    ledger.import_file(session, account_id, export(*shops))
+    model = llm.Scripted([(shops_in_order(shops[:25]), llm.BatchFailure("refusal"))])
+    result = categorise.run(session, account_id, model)
+    later, *failed = result.rows
+    assert later.row.description == "Shop 25"
+    assert not later.sent and later.failure is None and later.answer is None
+    assert len(failed) == 25 and all(r.sent and r.failure == "refusal" for r in failed)
+
+
+def test_only_answers_below_the_cutoff_need_review(
+    session: Session, account_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BUDGIE_REVIEW_CUTOFF", "0.73")
+    shops = ["Bay", "Hill", "Lake", "Park"]
+    ledger.import_file(session, account_id, export(*shops))
+    answers = [answer(i, confidence=c) for i, c in enumerate([0, 0.729, 0.73, 1], 1)]
+    model = llm.Scripted([(shops_in_order(shops), {"answers": answers})])
+    result = categorise.run(session, account_id, model)
+    assert result.failed_batches == result.pending == 0
+    assert all(r.row.category == "eating_out" for r in result.rows)
+    monday = date(2026, 12, 7)
+    cases = categorise.review(session, account_id, monday)
+    assert [(c.merchant, c.confidence) for c in cases] == [("Hill", 0.729), ("Bay", 0.0)]
+
+    monkeypatch.setenv("BUDGIE_REVIEW_CUTOFF", "0.5")
+    categorise.run(session, account_id, llm.Scripted([]))
+    assert categorise.review(session, account_id, monday) == cases[1:]
+
+
+def test_transfer_channel_does_not_change_payee_direction_or_memo(
+    session: Session, account_id: int
+) -> None:
+    # Both channels carry the same four keys. Each key needs exactly one answer.
+    descriptions = [
+        f"{prefix} River Example {channel} {memo}".rstrip()
+        for prefix in ("Transfer To", "+Transfer From")
+        for channel in ("NetBank", "CommBank App")
+        for memo in ("", "dinner, drinks")
+    ]
+    ledger.import_file(session, account_id, export(*descriptions))
+    cases = [
+        llm.Case(id=1, payee="River Example", direction="in", memo=""),
+        llm.Case(id=2, payee="River Example", direction="in", memo="dinner, drinks"),
+        llm.Case(id=3, payee="River Example", direction="out", memo=""),
+        llm.Case(id=4, payee="River Example", direction="out", memo="dinner, drinks"),
+    ]
+    answers = [
+        answer(1, "income", kind=None),
+        answer(2, "eating_out", kind=None),
+        answer(3, "rent_or_mortgage", kind=None),
+        answer(4, "eating_out", kind=None),
+    ]
+    model = llm.Scripted([(cases, {"answers": answers})])
+    result = categorise.run(session, account_id, model)
+    model.assert_done()
+    assert result.failed_batches == 0 and result.pending == 4
+    assert len(result.rows) == 8 and sum(r.sent for r in result.rows) == 4
+    keys = set()
+    for saved in result.rows:
+        row = saved.row
+        assert row.merchant == "River Example"
+        assert row.memo == ("dinner, drinks" if row.description.endswith("drinks") else "")
+        if row.amount_cents > 0:
+            assert row.category is None and row.source is None
+        else:
+            assert row.category == ("eating_out" if row.memo else "rent_or_mortgage")
+        keys.add((row.amount_cents > 0, row.memo, row.merchant_id))
+    assert len(keys) == len({key[2] for key in keys}) == 4
+
+
+def test_statement_formats_keep_sellers_distinct_and_bank_details_local(
+    session: Session, account_id: int
+) -> None:
+    from budgie.synth.pdf import write_pdf
+
+    # Only the export supplies independent evidence that East Bay is a location.
+    ledger.import_file(
+        session,
+        account_id,
+        b'"Transaction Date","Description","Amount","Balance"\n'
+        b'"08/12/2026","Zeller","-6","44"\n'
+        b'"07/12/2026","Zeller","-7","50"\n'
+        b'"06/12/2026","Zeller","-8","57"\n'
+        b'"05/12/2026","PayPal","-9","65"\n'
+        b'"04/12/2026","Jazz, Ink","-5","74"\n'
+        b'"03/12/2026","Direct Debit 005412 Sample Media","-10","79"\n'
+        b'"02/12/2026","Sample Books (East Bay)","-11","89"',
+    )
+    before = categorise.run(session, account_id)
+    assert all(r.row.merchant is None for r in before.rows[3:])
+    lines = [
+        "     Date Transaction                          Debit Credit Balance",
+        "     01 Dec 2026 OPENING BALANCE                          100.00 CR",
+        "     02 Dec SAMPLE BOOKS EAST BAY VIC AUS",
+        "            Card ****4433                           11.00  89.00 CR",
+        "     03 Dec Direct Debit 005412 SAMPLE MEDIA",
+        "            MEMBERSHIP 101010                       10.00  79.00 CR",
+        "     04 Dec JAZZ, INK ONLINE GBR",
+        "            Card xx1221                              5.00  74.00 CR",
+        "     05 Dec PAYPAL*BAY BREAD EAST BAY AUS",
+        "            Card xx3322                              9.00  65.00 CR",
+        "     06 Dec ZELLER *PINE TEA EAST BAY NSW AUS",
+        "            Card **2211                              8.00  57.00 CR",
+        "     07 Dec ZELLER *GUM CAFE EAST BAY NSW AUS",
+        "            Card xx5566                              7.00  50.00 CR",
+        "     08 Dec ZELLER *GUM CAFE OTHER TOWN NSW AUS",
+        "            Card xx5566                              6.00  44.00 CR",
+        "     08 Dec 2026 CLOSING BALANCE                           44.00 CR",
+    ]
+    assert ledger.import_file(session, account_id, write_pdf([lines])).rows_enriched == 7
+    cases = [
+        llm.Case(id=1, merchant="BAY BREAD", location="EAST BAY"),
+        llm.Case(id=2, merchant="GUM CAFE", location="EAST BAY"),
+        llm.Case(id=3, merchant="Jazz, Ink"),
+        llm.Case(id=4, merchant="PINE TEA", location="EAST BAY"),
+        llm.Case(id=5, merchant="Sample Books", location="East Bay"),
+        llm.Case(id=6, merchant="Sample Media"),
+    ]
+    model = llm.Scripted([(cases, {"answers": [answer(i) for i in range(1, 7)]})])
+    result = categorise.run(session, account_id, model)
+    model.assert_done()
+    assert result.pending == 1 and result.failed_batches == 0
+    tea, cafe, unknown = result.rows[-3:]
+    assert tea.row.merchant_id != cafe.row.merchant_id
+    assert not unknown.sent and unknown.row.merchant is None
+
+    # Either "Bay" or "East Bay" is now possible. An earlier alias must not
+    # override the ambiguity just because the statement text stayed the same.
+    ledger.import_file(session, account_id, export("Sample Stationery (Bay)", day=9))
+    later = categorise.run(session, account_id)
+    assert all(r.row.merchant is None for r in later.rows[3:7])
+    assert all(r.row.source is None for r in later.rows[3:7])
+
+
+def test_conflicting_payment_service_stays_local(session: Session, account_id: int) -> None:
+    from budgie.synth.pdf import write_pdf
+
+    ledger.import_file(
+        session, account_id, EXPORT.replace(b"Example Tea House (via Sq)", b"PayPal")
+    )
+    pdf = write_pdf([(FIXTURES / "statement_12_rows.txt").read_text().splitlines()])
+    ledger.import_file(session, account_id, pdf)
+    row = categorise.run(session, account_id).rows[7].row
+    assert row.raw_description and row.raw_description.startswith("SQ *")
+    assert row.merchant is None and row.source is None

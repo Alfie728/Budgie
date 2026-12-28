@@ -17,3 +17,7 @@ __pycache__/
 .ruff_cache/
 
 .DS_Store
+
+# Local, single-use eval state and individual case results
+/backend/.baseline/
+/backend/.eval-results/

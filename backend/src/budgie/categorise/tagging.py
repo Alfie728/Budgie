@@ -25,16 +25,27 @@ def tag(
             )
         else:
             inputs.append(llm.Case(id=i, merchant=identity.name, location=identity.location))
-    raw = tagger.tag(llm.Request(cases=inputs, types=types))
+    request = llm.Request(cases=inputs, types=types)
+    try:
+        by_id = _check(settings, request, tagger.tag(request))
+    except TimeoutError:
+        raise llm.BatchFailure("timeout") from None
+    except ValueError:
+        raise llm.BatchFailure("invalid") from None
+    return {key: by_id[i] for i, key in enumerate(cases, 1)}
+
+
+def _check(settings: config.Settings, request: llm.Request, raw: object) -> dict[int, llm.Answer]:
+    inputs = request.cases
     if isinstance(raw, llm.Reply):
-        if raw.stop_reason != "end_turn":
-            raise llm.BatchFailure
+        if failure := llm.stop_failure(raw.stop_reason):
+            raise llm.BatchFailure(failure)
         raw = raw.result
     answers = llm.Batch.model_validate(raw).answers
     by_id = {a.id: a for a in answers}
     if len(answers) != len(inputs) or by_id.keys() != set(range(1, len(inputs) + 1)):
         raise ValueError("Unexpected batch ids")
-    valid_types = {t.slug for t in types}
+    valid_types = {t.slug for t in request.types}
     proposals: dict[str, llm.Proposal] = {}
     for case in inputs:
         answer = by_id[case.id]
@@ -55,4 +66,4 @@ def tag(
                 raise ValueError("Invalid type proposal")
         elif kind not in valid_types and not (case.payee and kind is None):
             raise ValueError("Invalid type")
-    return {key: by_id[i] for i, key in enumerate(cases, 1)}
+    return by_id

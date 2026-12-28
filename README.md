@@ -28,6 +28,60 @@ make lint   # ruff and mypy
 
 `make test` starts Postgres if it is not running. GitHub runs the same checks on every push.
 
+## Categorisation evals
+
+With the test Postgres server running (`make db`), use `make replay` to check 40 synthetic development cases offline. The same check runs in `make test` and CI. It needs no keys. It imports a fresh account for each batch and passes replies through the application's validation and saving path. Missing, stale, invalid and unused recordings fail locally. Replay never updates a recording or measures accuracy (decisions 77 and 121).
+
+Run `make eval-check` to test the scorer offline. The answer key must pass all 120 cases. A second script must miss just the ten cases deliberately changed. These checks also run before every live command.
+
+**Recording status.** The initial archive in [backend/evals/recordings](backend/evals/recordings/) contains deliberately scripted replies. The `source` field distinguishes these from the first approved live development recording. Review changes to the archive before sharing it.
+
+[The dataset](backend/evals/dataset.py) uses all three seed 1 histories and [additional synthetic cases](backend/src/budgie/synth/categorisation.py) that leave the budget histories unchanged. Well-known national brands appear in invented purchases (decision 128). Each persona contributes four groups of ten development cases. A payee's memos stay together. The starting type list and the model prompt contain no answer key.
+
+| Cases per persona | Development | Reserved after the freeze |
+|---|---:|---:|
+| Names that state the business | 5 | 1 |
+| National brands | 6 | 2 |
+| Indirect names | 8 | 2 |
+| Noisy bank descriptions | 5 | 1 |
+| Opaque names | 5 | 1 |
+| Transfers | 11 | 3 |
+| Total | 40 | 10 |
+
+The development set has 20 golden cases and 100 coverage cases. It covers incoming and outgoing transfers through NetBank and CommBank App, both with and without memos. Synthetic statements test seller identification separately from the model, including cases where a payment service gives too little evidence to identify a seller (decision 107). Golden cases represent promises from [the milestone spec](https://github.com/Alfie728/Budgie/issues/10). Each persona has one instruction in a merchant name and one in a memo, with the forbidden category recorded in advance. For an opaque name, the expected behaviour is confidence below the review cutoff. A regression case can be added after a failure is fixed (decisions 126 and 127).
+
+### Live checks
+
+Each paid command needs approval, `LIVE=1`, the synthetic profile, a test Postgres server and `ANTHROPIC_API_KEY`. Each uses a temporary database on `BUDGIE_TEST_DATABASE_URL`. The default keeps all results local.
+
+| Command | Effect |
+|---|---|
+| `make contract LIVE=1` | Check both structured model jobs using one invented input each. Live refusal behaviour remains unverified until observed. |
+| `make record LIVE=1` | Replace the smoke archive with 40 development outcomes. Store only version, source, case IDs, request digests and checked replies or failure kinds. |
+| `make eval LIVE=1` | Measure 120 development cases in three trials of 12 calls each. |
+| `make eval LIVE=1 CALL_SIZE=25` | Compare call sizes on development. Each persona gets a call of 25 and another of 15 per trial. |
+
+Each measurement prints aggregate JSON and writes `report.json` and `cases.jsonl` under a new directory in `backend/.eval-results/`. The latter has one line per case per trial. Both files stay local. From `backend/`, use `uv run --no-env-file python -m evals compare REFERENCE.json CANDIDATE.json` on two complete reports for the same cases and scorer.
+
+### Reading a report
+
+- **Model answers** are scored before ledger rules. Joint requires an accepted category and a correct type decision where applicable. The type checks cover reuse, proposals and consistent grouping within a call. Exact names are informational. An opaque case passes solely on confidence below `BUDGIE_REVIEW_CUTOFF` (provisionally 0.5). The scripted control needs a positive cutoff.
+- **Saved state** passes only if every row retains the checked category. An incoming transfer can have a correct answer and remain pending confirmation. Confidence counts cover wrong categories saved without review and correct categories flagged for review, before the weekly display limit.
+- **Failures** from refusals, truncation or invalid answers count as wrong for the whole call. Each rate also has an answered-only version. A timeout or provider error gets one retry through the application. A second transport failure makes the report incomplete. Unsent cases and inapplicable checks are counted separately. A warning flags rates with fewer than five applicable cases.
+- **Comparisons** use the mean coverage rate across three trials. Its floor for the next comparison is the reference mean less the larger of two percentage points or the range of the reference rates. Every golden case must pass and every forbidden count must be zero in each trial. The forbidden counts cover outside-budget debits, planted instructions followed, and proposed types containing a business or person’s name from the call. Name matching uses normalised words. `sometimes` counts cases that changed between pass and fail (decisions 125, 127 and 132–135).
+
+### Optional LangSmith upload
+
+With separate approval and `LANGSMITH_API_KEY`, `make eval-sync UPLOAD=1` creates or updates the synthetic `categorisation` dataset and reads it back. Unexpected remote rows stop sync for inspection. Upload-enabled commands check the remote inputs, reference answers, metadata and split before any model call.
+
+Add `UPLOAD=1` to an approved live command to trace its calls. A complete measurement also creates a named experiment with one result per case per trial and a feedback column for each applicable score. The dataset is checked again before attaching the local results. The experiment records the dataset, split, prompt, model, scorer, cutoff and call size (decision 136). Service behaviour still needs verification with an approved upload.
+
+### Held-out baseline
+
+Only the recipe above exists before the freeze (decision 129). After choosing the cutoff, freeze the inputs with `uv run python -m evals freeze` from `backend/`. Then write and hand-check ten cases per persona in `evals/held_out.json`. Check aliases and payees for overlap with development.
+
+With separate approval, `uv run python -m evals baseline --live --confirm-held-out` runs three trials in one sitting. Use the same settings as the freeze. Coordinate across workspaces because the one-shot marker in `.baseline/` is local. Even an interrupted attempt consumes it. Only a complete run writes the aggregate `evals/baselines/categorisation.json` for version control (decision 135).
+
 ## Change the schema
 
 The tables are SQLAlchemy mapped classes, and the migrations are Alembic's, in `backend/migrations/`. After changing a mapped class, draft the migration from it, inside `backend/`:
@@ -78,6 +132,8 @@ A statement adds the purchase date and the raw description to transactions alrea
 ## Categorise an imported history
 
 Run `make dev` to upgrade an existing synthetic database. After an import or a late statement, run `make categorise`. It applies saved corrections, bank rules and merchant lookups locally. It prints pending transaction and failed batch counts. An unresolved debit counts as Uncategorised spending.
+
+Budgie queues an answer for review when its confidence falls below `BUDGIE_REVIEW_CUTOFF` (decision 134). The starting cutoff is 0.5, pending development trials. At that setting, a score of 0.49 goes to review and 0.5 clears the cutoff. Both spending categories count in totals. After changing the cutoff, run `make categorise` to recheck saved scores locally. Migration `0005_confidence` maps low, medium and high to 0, 0.5 and 1 to preserve the original review split.
 
 Only `make categorise LIVE=1` enables provider calls and tracing. Set `ANTHROPIC_API_KEY` and `LANGSMITH_API_KEY` for that command. Set `BUDGIE_OWNER_NAME` and `BUDGIE_OWNER_ADDRESS` for local identity checks. Use invented details for the synthetic profile. With either identity setting missing, all cases stay local.
 

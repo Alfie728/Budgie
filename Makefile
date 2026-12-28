@@ -54,3 +54,33 @@ endif
 endif
 categorise: $(if $(filter real,$(PROFILE)),,db) ## Apply local rules or opt in with LIVE=1
 	@$(BUDGIE) categorise $(TAGGING_FLAGS)
+
+# No ambient shell variable can allow provider calls or trace uploads.
+override EVAL_FLAGS :=
+ifeq ($(origin LIVE):$(LIVE),command line:1)
+override EVAL_FLAGS += --live
+endif
+ifeq ($(origin UPLOAD):$(UPLOAD),command line:1)
+override EVAL_FLAGS += --upload
+endif
+
+.PHONY: replay eval-check eval record contract eval-sync
+eval-check: ## Verify the answer key and ten planted mistakes offline
+	uv run --directory backend --no-env-file python -m evals check
+
+override EVAL_SIZE :=
+ifeq ($(origin CALL_SIZE):$(CALL_SIZE),command line:25)
+override EVAL_SIZE := --call-size 25
+endif
+
+replay: ## Replay synthetic smoke cases offline against the test Postgres server
+	uv run --directory backend --no-env-file python -m evals replay
+
+eval: ## Measure the synthetic development split with explicit LIVE=1
+	$(UV_RUN) python -m evals development $(EVAL_FLAGS) $(EVAL_SIZE)
+
+eval-sync: ## Mirror the synthetic dataset with explicit UPLOAD=1
+	$(UV_RUN) python -m evals sync $(EVAL_FLAGS)
+
+record contract: ## Explicitly record development replies or check both model jobs
+	$(UV_RUN) python -m evals $@ $(EVAL_FLAGS)
