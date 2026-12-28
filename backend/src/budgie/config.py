@@ -45,6 +45,7 @@ class Settings(BaseSettings):
 
     anthropic_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
     langsmith_key: SecretStr | None = Field(None, validation_alias="LANGSMITH_API_KEY")
+    up_key: SecretStr | None = Field(None, validation_alias="UP_API_KEY")
     owner_name: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_NAME")
     owner_address: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_ADDRESS")
     profile: Profile = Field("synthetic", validation_alias="BUDGIE_PROFILE")

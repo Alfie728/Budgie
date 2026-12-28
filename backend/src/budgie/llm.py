@@ -222,10 +222,20 @@ def _answer_text(content: object) -> str:
 
 
 class Live:
-    def __init__(self, settings: config.Settings, *, upload: bool = True, job: Job = TAGGING):
+    def __init__(
+        self,
+        settings: config.Settings,
+        *,
+        upload: bool = True,
+        job: Job = TAGGING,
+        private: bool = False,
+    ):
         if not settings.anthropic_key:
             raise config.ConfigError("Live tagging requires ANTHROPIC_API_KEY")
-        if (not upload or job != TAGGING) and settings.profile != "synthetic":
+        if private and (upload or job != TAGGING):
+            raise config.ConfigError("The private check is never traced and only tags")
+        # Only the private check reads real data without a trace (decision 142).
+        if not private and (not upload or job != TAGGING) and settings.profile != "synthetic":
             raise config.ConfigError("Local evals require the synthetic profile")
         if upload and not settings.langsmith_key:
             raise config.ConfigError("Live tagging requires LANGSMITH_API_KEY")

@@ -9,7 +9,7 @@ A personal finance agent for one person running their own copy.
 ## Hard rules
 
 - **This repo is public, and everything in it is synthetic.** Fixtures, tests, examples, issues, pull requests and commit messages carry invented rows and figures only. Real bank files stay in the gitignored `data/`, and results from real data are reported as pass or fail.
-- **The owner writes the agent graph and the tools by hand.** Agents scaffold and review there, and build everything else. The eval logic is the owner's too, except for ticket #14 and the judge ticket, where agents write it by the owner's choice (decision 140).
+- **The owner writes the agent graph and the tools by hand.** Agents scaffold and review there, and build everything else. The eval logic is the owner's too, except for ticket #14, the judge ticket and the private check, where agents write it by the owner's choice (decisions 140 and 142).
 
 ## Agent skills
 

@@ -88,6 +88,22 @@ With separate approval, `uv run python -m evals baseline --live --confirm-held-o
 - No held-out case carries a planted instruction. Only development tests that.
 - One golden development case, Coles, failed in all three trials at ten cases per call. Its own answer was right, but another grocer in the call was given a different type.
 
+### Private check on your own transactions
+
+This asks whether categorisation works on your real spending (decision 142). It reads your Up transactions, imports nothing and keeps every file in the gitignored `data/up/`. It needs the real profile, `UP_API_KEY`, `ANTHROPIC_API_KEY` and both owner identity settings in `.env`. Run it from the repo root, with `BUDGIE_PROFILE=real` typed on each command:
+
+```sh
+BUDGIE_PROFILE=real uv run --directory backend --env-file ../.env python -m evals.private fetch --days 14
+BUDGIE_PROFILE=real uv run --directory backend --env-file ../.env python -m evals.private sheet
+BUDGIE_PROFILE=real uv run --directory backend --env-file ../.env python -m evals.private run
+```
+
+1. `fetch` saves the transactions. It only reads from Up.
+2. `sheet` writes `labels.csv` with one line per distinct merchant or payee. Fill in `category` on every line, and `also_accept` where a second answer is fair. Write `unsure` to leave a case out. Up's own category is only a hint.
+3. `run` sends nothing. It prints how many cases and calls a live run would take.
+
+The paid run needs approval and a pass mark chosen in advance: add `--live --right PERCENT --unreviewed COUNT`. Each of three trials must get at least that share of categories right, with at most that many wrong answers that would skip review. Money in is always held for review. The run sends merchant names, and payees with their direction and memo, to Anthropic. It never sends amounts or dates, and LangSmith is off. It refuses to start if the prompt, model settings or cutoff differ from the published baseline. The terminal shows only pass or fail, which is all that may be shared.
+
 ## Change the schema
 
 The tables are SQLAlchemy mapped classes, and the migrations are Alembic's, in `backend/migrations/`. After changing a mapped class, draft the migration from it, inside `backend/`:
