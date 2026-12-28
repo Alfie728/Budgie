@@ -104,6 +104,7 @@ class Trial(Model):
     confidence: dict[str, int]
     omitted: dict[str, int]
     saved_all: bool
+    held: int
     warnings: list[str]
 
 
@@ -134,6 +135,7 @@ def summarise(rows: list[CaseResult]) -> Trial:
             k: sum(getattr(r.scores, k) is None for r in rows) for k in FORBIDDEN + CONFIDENCE
         },
         saved_all=all(r.scores.saved is True for r in rows),
+        held=sum(r.scores.held is True for r in rows),
         warnings=[
             f"{key} applies to fewer than five cases"
             for key, rate in overall.items()
