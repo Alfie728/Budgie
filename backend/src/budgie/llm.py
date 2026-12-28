@@ -4,14 +4,18 @@ import hashlib
 import json
 import re
 import unicodedata
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 
 from budgie import config
 from budgie.model import Model
+
+if TYPE_CHECKING:
+    from langchain_core.messages import BaseMessage
 
 
 def _compact(text: str) -> str:
@@ -138,7 +142,7 @@ class Scripted:
 
 class Job(Model):
     model: str
-    effort: Literal["low"] = "low"
+    effort: Literal["low", "medium"] = "low"
     timeout: float = 30.0
     max_tokens: int = 4096
     retries: int = 0
@@ -147,6 +151,9 @@ class Job(Model):
 
 TAGGING = Job(model="claude-haiku-5-5")
 CHAT = Job(model="claude-sonnet-5-5")
+# Evals only. Medium is the model's default effort, set here so a change shows in the version.
+JUDGE = Job(model="claude-opus-5-5", effort="medium", timeout=120.0)
+JEV = "jev-1.16.0"  # TypeSafe's model. Synthetic data only (decision 134).
 UNIDENTIFIED = Proposal(name="Unidentified merchant", definition="Business activity unknown")
 
 
@@ -221,6 +228,58 @@ def _answer_text(content: object) -> str:
     raise BatchFailure("invalid")
 
 
+@contextmanager
+def _provider() -> Iterator[None]:
+    """Send no automatic traces of client state or replies, and name each failure."""
+    from anthropic import APITimeoutError, GatewayTimeoutError, RequestTimeoutError
+    from langsmith import tracing_context
+
+    try:
+        with tracing_context(enabled=False):
+            yield
+    except BatchFailure:
+        raise
+    except (TimeoutError, APITimeoutError, RequestTimeoutError, GatewayTimeoutError):
+        raise BatchFailure("timeout") from None
+    except ValueError:
+        raise BatchFailure("invalid") from None
+    except Exception:
+        raise BatchFailure from None
+
+
+def _invoke(
+    key: SecretStr, job: Job, system: str, messages: list[dict[str, str]], schema: type[Model]
+) -> "BaseMessage":
+    from langchain_anthropic import ChatAnthropic
+    from langchain_core.runnables import RunnableSequence
+
+    model = ChatAnthropic(
+        model_name=job.model,
+        api_key=key,
+        stop=None,
+        timeout=job.timeout,
+        max_tokens_to_sample=job.max_tokens,
+        max_retries=job.retries,
+        effort=job.effort,
+    )
+    structured = model.with_structured_output(schema, method=job.method)
+    # Run the native schema-bound call without LangChain's tolerant JSON
+    # parser. The caller inspects the stop signal before strict decoding (decision 90).
+    if not isinstance(structured, RunnableSequence):
+        raise BatchFailure
+    reply: BaseMessage = structured.first.invoke([{"role": "system", "content": system}, *messages])
+    return reply
+
+
+def ask[T: Model](key: SecretStr, job: Job, system: str, content: str, schema: type[T]) -> T:
+    """One untraced structured call for the evals. The caller guards the profile."""
+    with _provider():
+        raw = _invoke(key, job, system, [{"role": "user", "content": content}], schema)
+        if failure := stop_failure(raw.response_metadata.get("stop_reason")):
+            raise BatchFailure(failure)
+        return schema.model_validate_json(_answer_text(raw.content))
+
+
 class Live:
     def __init__(
         self,
@@ -257,53 +316,26 @@ class Live:
         ):
             raise ValueError("Unchecked tagging request")
 
-        from anthropic import APITimeoutError, GatewayTimeoutError, RequestTimeoutError
-        from langchain_anthropic import ChatAnthropic
-        from langchain_core.runnables import RunnableSequence
-        from langsmith import Client, tracing_context
+        from langsmith import Client
 
         system, messages = _prompt(request)
         start = datetime.now(UTC)
-        try:
-            # No automatic traces of client state, raw replies or parser exceptions.
-            with tracing_context(enabled=False):
-                model = ChatAnthropic(
-                    model_name=self.job.model,
-                    api_key=self.key,
-                    stop=None,
-                    timeout=self.job.timeout,
-                    max_tokens_to_sample=self.job.max_tokens,
-                    max_retries=self.job.retries,
-                    effort=self.job.effort,
-                )
-                structured = model.with_structured_output(Batch, method=self.job.method)
-                # Run the native schema-bound call without LangChain's tolerant JSON
-                # parser. Inspect the stop signal before strict decoding (decision 90).
-                if not isinstance(structured, RunnableSequence):
-                    raise BatchFailure
-                raw = structured.first.invoke([{"role": "system", "content": system}, *messages])
-                stop = raw.response_metadata.get("stop_reason")
-                if self.trace_key:
-                    with closing(
-                        Client(api_key=self.trace_key.get_secret_value(), auto_batch_tracing=False)
-                    ) as client:
-                        client.create_run(
-                            name="categorise",
-                            run_type="llm",
-                            project_name=self.project,
-                            inputs={"system": system, "messages": messages},
-                            start_time=start,
-                            end_time=datetime.now(UTC),
-                            outputs={"complete": stop == "end_turn"},
-                        )
-                if failure := stop_failure(stop):
-                    raise BatchFailure(failure)
-                return Batch.model_validate_json(_answer_text(raw.content))
-        except BatchFailure:
-            raise
-        except (TimeoutError, APITimeoutError, RequestTimeoutError, GatewayTimeoutError):
-            raise BatchFailure("timeout") from None
-        except ValueError:
-            raise BatchFailure("invalid") from None
-        except Exception:
-            raise BatchFailure from None
+        with _provider():
+            raw = _invoke(self.key, self.job, system, messages, Batch)
+            stop = raw.response_metadata.get("stop_reason")
+            if self.trace_key:
+                with closing(
+                    Client(api_key=self.trace_key.get_secret_value(), auto_batch_tracing=False)
+                ) as client:
+                    client.create_run(
+                        name="categorise",
+                        run_type="llm",
+                        project_name=self.project,
+                        inputs={"system": system, "messages": messages},
+                        start_time=start,
+                        end_time=datetime.now(UTC),
+                        outputs={"complete": stop == "end_turn"},
+                    )
+            if failure := stop_failure(stop):
+                raise BatchFailure(failure)
+            return Batch.model_validate_json(_answer_text(raw.content))

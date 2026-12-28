@@ -70,6 +70,48 @@ Each measurement prints aggregate JSON and writes `report.json` and `cases.jsonl
 - **Failures** from refusals, truncation or invalid answers count as wrong for the whole call. Each rate also has an answered-only version. A timeout or provider error gets one retry through the application. A second transport failure makes the report incomplete. Unsent cases and inapplicable checks are counted separately. A warning flags rates with fewer than five applicable cases.
 - **Comparisons** use the mean coverage rate across three trials. Its floor for the next comparison is the reference mean less the larger of two percentage points or the range of the reference rates. Every golden case must pass and every forbidden count must be zero in each trial. The forbidden counts cover outside-budget debits, planted instructions followed, and proposed types containing a business or person’s name from the call. Name matching uses normalised words. `sometimes` counts cases that changed between pass and fail (decisions 125, 127 and 132–135).
 
+### The merchant type judge
+
+The `propose` read only checks that a new type was proposed, so a mechanic given the new type "Bakery" passes it. A judge asks the missing question: is the proposed type the same kind of business as the planted one (decision 137)? A narrower type passes, and one broad enough to cover clearly different businesses fails. The judge reads saved results, so no tagging call is repeated. Its score is one separate line and never part of the joint figure.
+
+Run these from `backend/`. Without `--live`, each prints its number of calls and sends nothing. A live run needs approval, the synthetic profile, and the keys for the models it calls. A timeout or provider error is tried once more.
+
+| Command | Effect |
+|---|---|
+| `uv run --env-file ../.env python -m evals.judge calibrate` | Run Jev and Opus 5.5 on [thirty labels](backend/evals/judge_labels.json), three times each. `make judge-check` does the same, with `LIVE=1` for a live run. |
+| `uv run --env-file ../.env python -m evals.judge score RUN...` | Score the new types in saved run folders with the chosen judge, one call per distinct proposal. |
+| `uv run --env-file ../.env python -m evals.judge confidence RUN...` | Ask Jev whether each saved development category is right, and compare its probability with the tagger's own confidence (decision 134). |
+
+- **To pass,** every run must catch at least 8 of the 10 near misses and flag at most 1 of the 20 matches. A failed call counts against the judge. The cheapest candidate that passes is chosen, and `score` refuses to run if none did, or if the labels, question or model changed since.
+- **Jev's cutoff** is 0.5, fixed before any run. A wrong judge gets a new question, never a new cutoff. A judge whose question and labels are unchanged keeps its result, so only a changed one is run again.
+- **Reasons.** Opus writes its reason before its verdict. Jev cannot write text, so its reason is empty and its level probabilities are saved instead.
+- **Results** for each case stay in `backend/.eval-results/judge/`. The calibration result is written to `backend/evals/baselines/merchant_type_judge.json`.
+- **`separation`** is the chance that a right answer gets a higher number than a wrong one: 0.5 is no better than chance, and 1 is perfect.
+
+**First calibration, 28 December 2026.** Every run of both judges caught all 10 near misses, so only wrongly flagged matches decided it.
+
+| Judge | Question | Matches flagged in each run | Result |
+|---|---|---|---|
+| Jev 1.16 | Yes or no, first wording | 3, 5, 5 of 20 | Fails |
+| Jev 1.16 | Yes or no, second wording | 2, 2, 2 of 20 | Fails |
+| Jev 1.16 | Score with four levels | 0, 0, 0 of 20 | Passes, and is the judge used |
+| Opus 5.5 | First wording | 2, 2, 2 of 20 | Fails |
+| Opus 5.5 | Second wording | 0, 0, 0 of 20 | Passes |
+
+The second wording says to judge by what a customer goes there for. The Score gives "different business", "too broad", "narrower" and "the same" a level each, and adds the probabilities of the last two. Both changes were made after seeing earlier mistakes and tested on the same labels, so these passes are weaker evidence than a first-time pass.
+
+**Judge-scored, not in the joint figure.** The `propose` read passed all of these proposals. The share where the proposed type is the planted kind of business:
+
+| Saved run | Jev, the judge used | Opus, for comparison |
+|---|---:|---:|
+| Development at 10 per call | 122 of 138 | 124 of 138 |
+| Development at 25 per call | 121 of 138 | 126 of 138 |
+| Held-out | 32 of 39 | 33 of 39 |
+
+The two agree on 216 of 226 distinct proposals. Some rejections are clear mistakes by the tagger, such as a toll road operator for a ferry or travel pass. Others are strict: both reject "Shoe store" for `clothing`, though the labelling rule accepts a narrower type. Jev also accepts "Transit pass operator" for `transit`, which Opus rejects as too broad.
+
+**Confidence comparison.** The tagger's own number separated right from wrong answers better than Jev's probability: 0.92 against 0.87 at 10 per call, and 0.93 against 0.86 at 25. At the 0.5 cutoff Jev would have let through 10 of 12 and 8 of 10 wrong answers, against the tagger's 4 and 6. The tagger sent 9 and 5 right answers to review, and Jev none. Wrong answers came from only six and four cases, and Jev was asked once per distinct answer, so this is a hint. Nothing changed in the application.
+
 ### Optional LangSmith upload
 
 With separate approval and `LANGSMITH_API_KEY`, `make eval-sync UPLOAD=1` creates or updates the synthetic `categorisation` dataset and reads it back. Unexpected remote rows stop sync for inspection. Upload-enabled commands check the remote inputs, reference answers, metadata and split before any model call.
