@@ -79,13 +79,24 @@ class Coverage(Model):
         )
 
 
+class _BalanceRow(Model):
+    posted_date: date
+    amount_cents: int
+    balance_cents: int
+
+
 def coverage(session: Session, account_id: int, as_of: date) -> Coverage:
     """A later overlapping export can repair a gap. Always check the current chain."""
-    rows = session.scalars(
-        select(Transaction)
-        .where(Transaction.account_id == account_id, Transaction.posted_date <= as_of)
-        .order_by(Transaction.posted_date)
-    ).all()
+    t = Transaction
+    balances = session.execute(
+        select(t.posted_date, t.amount_cents, t.balance_cents)
+        .where(t.account_id == account_id, t.posted_date <= as_of)
+        .order_by(t.posted_date)
+    )
+    rows = [
+        _BalanceRow(posted_date=day, amount_cents=amount, balance_cents=balance)
+        for day, amount, balance in balances
+    ]
     gaps, closing = trace(rows)
     return Coverage(
         closing=closing,
