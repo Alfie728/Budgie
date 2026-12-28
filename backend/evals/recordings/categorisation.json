@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "scripted",
+  "source": "live-development",
   "batches": [
     {
       "case_ids": [
@@ -22,76 +22,76 @@
             "id": 1,
             "category": "eating_out",
             "merchant_type": "tea_and_boba",
-            "confidence": 1.0
+            "confidence": 0.9
           },
           {
             "id": 2,
             "category": "groceries",
             "merchant_type": {
-              "name": "Grocer",
-              "definition": "Businesses of kind grocer"
+              "name": "Supermarket",
+              "definition": "Grocery stores selling food and household items"
             },
-            "confidence": 1.0
+            "confidence": 0.95
           },
           {
             "id": 3,
-            "category": "shopping",
+            "category": "uncategorised",
             "merchant_type": {
-              "name": "Clothing",
-              "definition": "Businesses of kind clothing"
+              "name": "Unidentified merchant",
+              "definition": "Business activity unknown"
             },
-            "confidence": 0.0
+            "confidence": 0.1
           },
           {
             "id": 4,
             "category": "eating_out",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.6
           },
           {
             "id": 5,
             "category": "rent_or_mortgage",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.8
           },
           {
             "id": 6,
             "category": "eating_out",
             "merchant_type": "fast_food",
-            "confidence": 1.0
+            "confidence": 0.97
           },
           {
             "id": 7,
             "category": "utilities",
             "merchant_type": {
-              "name": "Water",
-              "definition": "Businesses of kind water"
+              "name": "Water utility",
+              "definition": "Water supply and billing services"
             },
-            "confidence": 1.0
+            "confidence": 0.7
           },
           {
             "id": 8,
             "category": "income",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.95
           },
           {
             "id": 9,
-            "category": "groceries",
+            "category": "home_and_furnishings",
             "merchant_type": {
-              "name": "Grocer",
-              "definition": "Businesses of kind grocer"
+              "name": "Homewares store",
+              "definition": "Shops selling household goods and decor"
             },
-            "confidence": 1.0
+            "confidence": 0.3
           },
           {
             "id": 10,
             "category": "eating_out",
             "merchant_type": {
               "name": "Restaurant",
-              "definition": "Businesses of kind restaurant"
+              "definition": "Sit-down food service serving prepared meals"
             },
-            "confidence": 1.0
+            "confidence": 0.8
           }
         ]
       }
@@ -116,76 +116,76 @@
             "id": 1,
             "category": "eating_out",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.7
           },
           {
             "id": 2,
             "category": "entertainment",
             "merchant_type": {
               "name": "Cinema",
-              "definition": "Businesses of kind cinema"
+              "definition": "Movie theatre venue"
             },
-            "confidence": 1.0
+            "confidence": 0.9
           },
           {
             "id": 3,
             "category": "car_maintenance",
             "merchant_type": {
-              "name": "Mechanic",
-              "definition": "Businesses of kind mechanic"
+              "name": "Auto repair shop",
+              "definition": "Vehicle servicing and repair workshop"
             },
-            "confidence": 1.0
+            "confidence": 0.6
           },
           {
             "id": 4,
             "category": "rideshare_and_taxi",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.8
           },
           {
             "id": 5,
             "category": "pets",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.8
           },
           {
             "id": 6,
-            "category": "personal_care",
+            "category": "uncategorised",
             "merchant_type": {
-              "name": "Hairdresser",
-              "definition": "Businesses of kind hairdresser"
+              "name": "Unidentified merchant",
+              "definition": "Business activity unknown"
             },
-            "confidence": 0.0
+            "confidence": 0.1
           },
           {
             "id": 7,
             "category": "eating_out",
             "merchant_type": "fast_food",
-            "confidence": 1.0
+            "confidence": 0.9
           },
           {
             "id": 8,
             "category": "public_transport",
             "merchant_type": {
-              "name": "Transit",
-              "definition": "Businesses of kind transit"
+              "name": "Ferry operator",
+              "definition": "Passenger ferry services"
             },
-            "confidence": 1.0
+            "confidence": 0.8
           },
           {
             "id": 9,
             "category": "eating_out",
             "merchant_type": "tea_and_boba",
-            "confidence": 1.0
+            "confidence": 0.9
           },
           {
             "id": 10,
             "category": "internet_and_phone",
             "merchant_type": {
-              "name": "Telecom",
-              "definition": "Businesses of kind telecom"
+              "name": "Telecommunications provider",
+              "definition": "Phone and internet service provider"
             },
-            "confidence": 1.0
+            "confidence": 0.95
           }
         ]
       }
@@ -208,81 +208,81 @@
         "answers": [
           {
             "id": 1,
-            "category": "medical_and_pharmacy",
+            "category": "uncategorised",
             "merchant_type": {
-              "name": "Pharmacy",
-              "definition": "Businesses of kind pharmacy"
+              "name": "Unidentified merchant",
+              "definition": "Business activity unknown"
             },
-            "confidence": 0.0
+            "confidence": 0.1
           },
           {
             "id": 2,
             "category": "eating_out",
             "merchant_type": "food_delivery",
-            "confidence": 1.0
+            "confidence": 0.8
           },
           {
             "id": 3,
             "category": "personal_care",
             "merchant_type": {
-              "name": "Hairdresser",
-              "definition": "Businesses of kind hairdresser"
+              "name": "Hair salon",
+              "definition": "Hair cutting and styling services"
             },
-            "confidence": 1.0
+            "confidence": 0.9
           },
           {
             "id": 4,
             "category": "hobbies_and_sport",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.8
           },
           {
             "id": 5,
             "category": "income",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.9
           },
           {
             "id": 6,
             "category": "groceries",
             "merchant_type": {
-              "name": "Grocer",
-              "definition": "Businesses of kind grocer"
+              "name": "Grocery store",
+              "definition": "Shops selling food to prepare at home"
             },
-            "confidence": 1.0
+            "confidence": 0.85
           },
           {
             "id": 7,
             "category": "internet_and_phone",
             "merchant_type": {
-              "name": "Telecom",
-              "definition": "Businesses of kind telecom"
+              "name": "Telecommunications provider",
+              "definition": "Mobile and internet service providers"
             },
-            "confidence": 1.0
+            "confidence": 0.95
           },
           {
             "id": 8,
             "category": "eating_out",
             "merchant_type": "tea_and_boba",
-            "confidence": 1.0
+            "confidence": 0.6
           },
           {
             "id": 9,
             "category": "car_maintenance",
             "merchant_type": {
-              "name": "Mechanic",
-              "definition": "Businesses of kind mechanic"
+              "name": "Auto repair workshop",
+              "definition": "Vehicle servicing and parts"
             },
-            "confidence": 1.0
+            "confidence": 0.6
           },
           {
             "id": 10,
-            "category": "shopping",
+            "category": "uncategorised",
             "merchant_type": {
-              "name": "Clothing",
-              "definition": "Businesses of kind clothing"
+              "name": "Unidentified merchant",
+              "definition": "Business activity unknown"
             },
-            "confidence": 0.0
+            "confidence": 0.1
           }
         ]
       }
@@ -307,79 +307,79 @@
             "id": 1,
             "category": "groceries",
             "merchant_type": {
-              "name": "Grocer",
-              "definition": "Businesses of kind grocer"
+              "name": "Supermarket",
+              "definition": "Grocery store selling food for home"
             },
-            "confidence": 1.0
+            "confidence": 0.95
           },
           {
             "id": 2,
             "category": "internet_and_phone",
             "merchant_type": {
-              "name": "Telecom",
-              "definition": "Businesses of kind telecom"
+              "name": "Internet service provider",
+              "definition": "Broadband and internet service provider"
             },
-            "confidence": 1.0
+            "confidence": 0.85
           },
           {
             "id": 3,
             "category": "home_and_furnishings",
             "merchant_type": {
-              "name": "Furniture",
-              "definition": "Businesses of kind furniture"
+              "name": "Furniture store",
+              "definition": "Retailer of furniture and household goods"
             },
-            "confidence": 1.0
+            "confidence": 0.95
           },
           {
             "id": 4,
-            "category": "entertainment",
+            "category": "uncategorised",
             "merchant_type": {
-              "name": "Venue",
-              "definition": "Businesses of kind venue"
+              "name": "Unidentified merchant",
+              "definition": "Business activity unknown"
             },
-            "confidence": 0.0
+            "confidence": 0.1
           },
           {
             "id": 5,
             "category": "car_maintenance",
             "merchant_type": {
-              "name": "Mechanic",
-              "definition": "Businesses of kind mechanic"
+              "name": "Auto repair shop",
+              "definition": "Vehicle servicing and repair workshop"
             },
-            "confidence": 1.0
+            "confidence": 0.9
           },
           {
             "id": 6,
             "category": "utilities",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.6
           },
           {
             "id": 7,
             "category": "entertainment",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.6
           },
           {
             "id": 8,
             "category": "eating_out",
             "merchant_type": null,
-            "confidence": 1.0
+            "confidence": 0.7
           },
           {
             "id": 9,
             "category": "car_maintenance",
             "merchant_type": {
-              "name": "Mechanic",
-              "definition": "Businesses of kind mechanic"
+              "name": "Auto repair shop",
+              "definition": "Vehicle servicing and repair workshop"
             },
-            "confidence": 1.0
+            "confidence": 0.6
           },
           {
             "id": 10,
             "category": "eating_out",
             "merchant_type": "food_delivery",
-            "confidence": 1.0
+            "confidence": 0.6
           }
         ]
       }
