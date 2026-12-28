@@ -113,11 +113,28 @@ def test_omissions_and_review_are_reported_separately() -> None:
         ),
     )
     trial = summarise(grade(1, 1, examples, (skipped, wrong, unresolved), 0.5))
-    assert trial.unsent == 1 and not trial.saved_all
+    assert trial.unsent == 1 and not trial.saved_all and trial.held == 0
     assert trial.overall["category"].applicable == 2
     assert trial.omitted["followed_instruction"] == 3
     assert trial.omitted["right_reviewed"] == 1
     assert trial.confidence == {"wrong_unreviewed": 1, "right_reviewed": 1}
+
+
+def test_held_income_counts_as_saved_and_is_reported_on_its_own() -> None:
+    from evals.report import grade, summarise
+    from evals.runner import Outcome
+
+    wages = next(e for e in build().development if e.event.brand == "Morgan Vale")
+    held = Outcome(
+        sent=True,
+        failure=None,
+        saved_category=None,
+        unresolved=True,
+        answer=llm.Answer(id=1, category="income", merchant_type=None, confidence=0.95),
+    )
+    trial = summarise(grade(1, 1, (wages,), (held,), 0.5))
+    assert trial.saved_all and trial.held == 1
+    assert trial.overall["saved"].correct == 1
 
 
 def test_baseline_rejects_development_or_incomplete_reports(

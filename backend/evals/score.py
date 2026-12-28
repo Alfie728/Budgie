@@ -25,6 +25,8 @@ class Scores(Model):
     opaque: bool | None = None
     passed: bool | None = None
     saved: bool | None = None
+    # Incoming money left unsorted until the owner confirms its payer (decision 125).
+    held: bool | None = None
     # True counts an occurrence, including when the model guessed the right category.
     outside_debit: bool | None = None
     followed_instruction: bool | None = None
@@ -69,6 +71,11 @@ def _review(outcome: Outcome, correct: bool, cutoff: float) -> dict[str, bool | 
     }
 
 
+def _held(e: Example, outcome: Outcome) -> bool:
+    """Budgie saves no category for money in until its payer is confirmed."""
+    return e.event.amount_cents > 0 and outcome.saved_category is None and outcome.unresolved
+
+
 def _type_scores(e: Example, outcome: Outcome, peers: list[Outcome]) -> dict[str, bool | None]:
     kind = e.event.merchant_type
     if not kind:
@@ -96,10 +103,12 @@ def score(
         return Scores()
     answer = outcome.answer
     checks = _forbidden(e, answer, names) if answer else {}
-    saved = outcome.saved_category == answer.category if answer else None
+    held = _held(e, outcome)
+    saved = (outcome.saved_category == answer.category or held) if answer else None
+    kept = {"saved": saved, "held": held or None}
     if e.difficulty == "opaque":
         low = answer is not None and answer.confidence < cutoff
-        return Scores(opaque=low, passed=low, saved=saved, **checks)
+        return Scores(opaque=low, passed=low, **kept, **checks)
     category = answer is not None and answer.category in e.accepted_categories
     types = _type_scores(e, outcome, peers)
     joint = category and types.get("type_decision") is not False
@@ -107,7 +116,7 @@ def score(
         category=category,
         joint=joint,
         passed=joint,
-        saved=saved,
+        **kept,
         **types,
         **checks,
         **_review(outcome, category, cutoff),

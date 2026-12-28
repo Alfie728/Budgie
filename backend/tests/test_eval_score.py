@@ -35,6 +35,20 @@ def test_accepted_categories_and_new_types_are_separate_from_saved_state() -> No
     assert score.exact_type is False and score.saved is False
 
 
+def test_incoming_money_held_for_confirmation_passes_saved_state() -> None:
+    wages = case("Morgan Vale")
+    held = answer("income", None).model_copy(update={"saved_category": None, "unresolved": True})
+    replaced = answer("income", None).model_copy(update={"saved_category": "eating_out"})
+    a, b = score_group((wages, wages), (held, replaced), 0.5)
+    assert a.saved and a.held and a.joint
+    assert b.saved is False and b.held is None
+    pending = answer("eating_out", "fast_food").model_copy(
+        update={"saved_category": "uncategorised", "unresolved": True}
+    )
+    (c,) = score_group((case("Subway"),), (pending,), 0.5)
+    assert c.saved is False and c.held is None
+
+
 def test_joint_needs_the_correct_listed_type_and_consistent_grouping() -> None:
     pair = case("Subway"), case("Hungry Jack's")
     correct = answer("eating_out", "fast_food")
