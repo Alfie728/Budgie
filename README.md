@@ -34,7 +34,7 @@ With the test Postgres server running (`make db`), use `make replay` to check 40
 
 Run `make eval-check` to test the scorer offline. The answer key must pass all 120 cases. A second script must miss just the ten cases deliberately changed. These checks also run before every live command.
 
-**Recording status.** The initial archive in [backend/evals/recordings](backend/evals/recordings/) contains deliberately scripted replies. The `source` field distinguishes these from the first approved live development recording. Review changes to the archive before sharing it.
+**Recording status.** The archive in [backend/evals/recordings](backend/evals/recordings/) holds live Haiku 5.5 replies to synthetic development cases, recorded on 28 December 2026. Its `source` field is `live-development`, and `scripted` marks an archive written by hand. A recorded answer can be wrong: replay checks that the replies reproduce and never scores them. Review changes to the archive before sharing it.
 
 [The dataset](backend/evals/dataset.py) uses all three seed 1 histories and [additional synthetic cases](backend/src/budgie/synth/categorisation.py) that leave the budget histories unchanged. Well-known national brands appear in invented purchases (decision 128). Each persona contributes four groups of ten development cases. A payee's memos stay together. The starting type list and the model prompt contain no answer key.
 
