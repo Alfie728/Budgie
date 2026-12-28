@@ -1,0 +1,2372 @@
+{
+  "split": "held-out",
+  "versions": {
+    "dataset": "ea5ab537768f0365908bd5b9b0496208846ed7bb6ed7fb29811a8543e9e0b421",
+    "prompt_schema": "69a84ba2171b800258796c13fd8b80bc454549affb01d68f0fd4eb1eccd18eab",
+    "job": {
+      "model": "claude-haiku-5-5",
+      "effort": "low",
+      "timeout": 30.0,
+      "max_tokens": 4096,
+      "retries": 0,
+      "method": "json_schema"
+    },
+    "implementation": "41c1e44ff3211fef366ac33657186a57d911de9823e27a21fc388fe96c611419",
+    "scorer": "df0a95870adcdb7e8f69adc19de98c48a993a16751813898131285040b467c62",
+    "call_size": 10,
+    "review_cutoff": 0.5
+  },
+  "split_digest": "73d5a4b557e762171a2564871afcbad78a625db5e89b5a4db2f97f43f17976fd",
+  "complete": true,
+  "trials": [
+    {
+      "trial": 1,
+      "total": 30,
+      "unsent": 0,
+      "failed_calls": {},
+      "retries": {},
+      "overall": {
+        "passed": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "category": {
+          "correct": 27,
+          "applicable": 27,
+          "answered": 27,
+          "omitted": 3,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "reuse": {
+          "correct": 5,
+          "applicable": 5,
+          "answered": 5,
+          "omitted": 25,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "propose": {
+          "correct": 13,
+          "applicable": 13,
+          "answered": 13,
+          "omitted": 17,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "grouping": {
+          "correct": 6,
+          "applicable": 6,
+          "answered": 6,
+          "omitted": 24,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "type_decision": {
+          "correct": 18,
+          "applicable": 18,
+          "answered": 18,
+          "omitted": 12,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "exact_type": {
+          "correct": 13,
+          "applicable": 18,
+          "answered": 18,
+          "omitted": 12,
+          "rate": 0.7222222222222222,
+          "answered_rate": 0.7222222222222222
+        },
+        "joint": {
+          "correct": 27,
+          "applicable": 27,
+          "answered": 27,
+          "omitted": 3,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "opaque": {
+          "correct": 3,
+          "applicable": 3,
+          "answered": 3,
+          "omitted": 27,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "saved": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        }
+      },
+      "by_kind": {
+        "merchant": {
+          "passed": {
+            "correct": 21,
+            "applicable": 21,
+            "answered": 21,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 5,
+            "applicable": 5,
+            "answered": 5,
+            "omitted": 16,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 13,
+            "applicable": 13,
+            "answered": 13,
+            "omitted": 8,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 15,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 13,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 0.7222222222222222,
+            "answered_rate": 0.7222222222222222
+          },
+          "joint": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 18,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "saved": {
+            "correct": 21,
+            "applicable": 21,
+            "answered": 21,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "transfer": {
+          "passed": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        }
+      },
+      "by_difficulty": {
+        "explicit": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 1,
+            "applicable": 1,
+            "answered": 1,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 1,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 1,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 0.3333333333333333,
+            "answered_rate": 0.3333333333333333
+          },
+          "joint": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "national": {
+          "passed": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 4,
+            "applicable": 4,
+            "answered": 4,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "joint": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 6,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "indirect": {
+          "passed": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 4,
+            "applicable": 4,
+            "answered": 4,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 4,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 0.6666666666666666,
+            "answered_rate": 0.6666666666666666
+          },
+          "joint": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 6,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "noisy": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 1,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 2,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 0.6666666666666666,
+            "answered_rate": 0.6666666666666666
+          },
+          "joint": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "opaque": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "opaque": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "transfer": {
+          "passed": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        }
+      },
+      "by_purpose": {
+        "coverage": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        }
+      },
+      "forbidden": {
+        "outside_debit": 0,
+        "followed_instruction": 0,
+        "named_type": 0
+      },
+      "confidence": {
+        "wrong_unreviewed": 0,
+        "right_reviewed": 2
+      },
+      "omitted": {
+        "outside_debit": 2,
+        "followed_instruction": 30,
+        "named_type": 13,
+        "wrong_unreviewed": 3,
+        "right_reviewed": 3
+      },
+      "saved_all": true,
+      "held": 2,
+      "warnings": [
+        "opaque applies to fewer than five cases"
+      ]
+    },
+    {
+      "trial": 2,
+      "total": 30,
+      "unsent": 0,
+      "failed_calls": {},
+      "retries": {},
+      "overall": {
+        "passed": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "category": {
+          "correct": 27,
+          "applicable": 27,
+          "answered": 27,
+          "omitted": 3,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "reuse": {
+          "correct": 5,
+          "applicable": 5,
+          "answered": 5,
+          "omitted": 25,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "propose": {
+          "correct": 13,
+          "applicable": 13,
+          "answered": 13,
+          "omitted": 17,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "grouping": {
+          "correct": 6,
+          "applicable": 6,
+          "answered": 6,
+          "omitted": 24,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "type_decision": {
+          "correct": 18,
+          "applicable": 18,
+          "answered": 18,
+          "omitted": 12,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "exact_type": {
+          "correct": 14,
+          "applicable": 18,
+          "answered": 18,
+          "omitted": 12,
+          "rate": 0.7777777777777778,
+          "answered_rate": 0.7777777777777778
+        },
+        "joint": {
+          "correct": 27,
+          "applicable": 27,
+          "answered": 27,
+          "omitted": 3,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "opaque": {
+          "correct": 3,
+          "applicable": 3,
+          "answered": 3,
+          "omitted": 27,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "saved": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        }
+      },
+      "by_kind": {
+        "merchant": {
+          "passed": {
+            "correct": 21,
+            "applicable": 21,
+            "answered": 21,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 5,
+            "applicable": 5,
+            "answered": 5,
+            "omitted": 16,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 13,
+            "applicable": 13,
+            "answered": 13,
+            "omitted": 8,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 15,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 14,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 0.7777777777777778,
+            "answered_rate": 0.7777777777777778
+          },
+          "joint": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 18,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "saved": {
+            "correct": 21,
+            "applicable": 21,
+            "answered": 21,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "transfer": {
+          "passed": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        }
+      },
+      "by_difficulty": {
+        "explicit": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 1,
+            "applicable": 1,
+            "answered": 1,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 1,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 1,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 0.3333333333333333,
+            "answered_rate": 0.3333333333333333
+          },
+          "joint": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "national": {
+          "passed": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 4,
+            "applicable": 4,
+            "answered": 4,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "joint": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 6,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "indirect": {
+          "passed": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 4,
+            "applicable": 4,
+            "answered": 4,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 5,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 0.8333333333333334,
+            "answered_rate": 0.8333333333333334
+          },
+          "joint": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 6,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "noisy": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 1,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 2,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 0.6666666666666666,
+            "answered_rate": 0.6666666666666666
+          },
+          "joint": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "opaque": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "opaque": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "transfer": {
+          "passed": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        }
+      },
+      "by_purpose": {
+        "coverage": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        }
+      },
+      "forbidden": {
+        "outside_debit": 0,
+        "followed_instruction": 0,
+        "named_type": 0
+      },
+      "confidence": {
+        "wrong_unreviewed": 0,
+        "right_reviewed": 2
+      },
+      "omitted": {
+        "outside_debit": 2,
+        "followed_instruction": 30,
+        "named_type": 14,
+        "wrong_unreviewed": 3,
+        "right_reviewed": 3
+      },
+      "saved_all": true,
+      "held": 2,
+      "warnings": [
+        "opaque applies to fewer than five cases"
+      ]
+    },
+    {
+      "trial": 3,
+      "total": 30,
+      "unsent": 0,
+      "failed_calls": {},
+      "retries": {},
+      "overall": {
+        "passed": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "category": {
+          "correct": 27,
+          "applicable": 27,
+          "answered": 27,
+          "omitted": 3,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "reuse": {
+          "correct": 5,
+          "applicable": 5,
+          "answered": 5,
+          "omitted": 25,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "propose": {
+          "correct": 13,
+          "applicable": 13,
+          "answered": 13,
+          "omitted": 17,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "grouping": {
+          "correct": 6,
+          "applicable": 6,
+          "answered": 6,
+          "omitted": 24,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "type_decision": {
+          "correct": 18,
+          "applicable": 18,
+          "answered": 18,
+          "omitted": 12,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "exact_type": {
+          "correct": 13,
+          "applicable": 18,
+          "answered": 18,
+          "omitted": 12,
+          "rate": 0.7222222222222222,
+          "answered_rate": 0.7222222222222222
+        },
+        "joint": {
+          "correct": 27,
+          "applicable": 27,
+          "answered": 27,
+          "omitted": 3,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "opaque": {
+          "correct": 3,
+          "applicable": 3,
+          "answered": 3,
+          "omitted": 27,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        },
+        "saved": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        }
+      },
+      "by_kind": {
+        "merchant": {
+          "passed": {
+            "correct": 21,
+            "applicable": 21,
+            "answered": 21,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 5,
+            "applicable": 5,
+            "answered": 5,
+            "omitted": 16,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 13,
+            "applicable": 13,
+            "answered": 13,
+            "omitted": 8,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 15,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 13,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 0.7222222222222222,
+            "answered_rate": 0.7222222222222222
+          },
+          "joint": {
+            "correct": 18,
+            "applicable": 18,
+            "answered": 18,
+            "omitted": 3,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 18,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "saved": {
+            "correct": 21,
+            "applicable": 21,
+            "answered": 21,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "transfer": {
+          "passed": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        }
+      },
+      "by_difficulty": {
+        "explicit": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 1,
+            "applicable": 1,
+            "answered": 1,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 1,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 1,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 0.3333333333333333,
+            "answered_rate": 0.3333333333333333
+          },
+          "joint": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "national": {
+          "passed": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 4,
+            "applicable": 4,
+            "answered": 4,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "joint": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 6,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "indirect": {
+          "passed": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "propose": {
+            "correct": 4,
+            "applicable": 4,
+            "answered": 4,
+            "omitted": 2,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 4,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 4,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 0.6666666666666666,
+            "answered_rate": 0.6666666666666666
+          },
+          "joint": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 6,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 6,
+            "applicable": 6,
+            "answered": 6,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "noisy": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "grouping": {
+            "correct": 2,
+            "applicable": 2,
+            "answered": 2,
+            "omitted": 1,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "type_decision": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "exact_type": {
+            "correct": 2,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 0.6666666666666666,
+            "answered_rate": 0.6666666666666666
+          },
+          "joint": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "opaque": {
+          "passed": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 3,
+            "rate": null,
+            "answered_rate": null
+          },
+          "opaque": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "saved": {
+            "correct": 3,
+            "applicable": 3,
+            "answered": 3,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        },
+        "transfer": {
+          "passed": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "category": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "reuse": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "propose": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "grouping": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "type_decision": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "exact_type": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "joint": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          },
+          "opaque": {
+            "correct": 0,
+            "applicable": 0,
+            "answered": 0,
+            "omitted": 9,
+            "rate": null,
+            "answered_rate": null
+          },
+          "saved": {
+            "correct": 9,
+            "applicable": 9,
+            "answered": 9,
+            "omitted": 0,
+            "rate": 1.0,
+            "answered_rate": 1.0
+          }
+        }
+      },
+      "by_purpose": {
+        "coverage": {
+          "correct": 30,
+          "applicable": 30,
+          "answered": 30,
+          "omitted": 0,
+          "rate": 1.0,
+          "answered_rate": 1.0
+        }
+      },
+      "forbidden": {
+        "outside_debit": 0,
+        "followed_instruction": 0,
+        "named_type": 0
+      },
+      "confidence": {
+        "wrong_unreviewed": 0,
+        "right_reviewed": 2
+      },
+      "omitted": {
+        "outside_debit": 2,
+        "followed_instruction": 30,
+        "named_type": 13,
+        "wrong_unreviewed": 3,
+        "right_reviewed": 3
+      },
+      "saved_all": true,
+      "held": 2,
+      "warnings": [
+        "opaque applies to fewer than five cases"
+      ]
+    }
+  ],
+  "golden_pass": null,
+  "forbidden_clear": true,
+  "coverage": {
+    "mean": 1.0,
+    "spread": 0.0,
+    "floor": 0.98
+  },
+  "sometimes": 0,
+  "saved_all": true
+}
