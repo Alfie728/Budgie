@@ -82,5 +82,9 @@ eval: ## Measure the synthetic development split with explicit LIVE=1
 eval-sync: ## Mirror the synthetic dataset with explicit UPLOAD=1
 	$(UV_RUN) python -m evals sync $(EVAL_FLAGS)
 
+.PHONY: judge-check
+judge-check: ## Count the calls to calibrate the judge, or run it with explicit LIVE=1
+	$(UV_RUN) python -m evals.judge calibrate $(EVAL_FLAGS)
+
 record contract: ## Explicitly record development replies or check both model jobs
 	$(UV_RUN) python -m evals $@ $(EVAL_FLAGS)

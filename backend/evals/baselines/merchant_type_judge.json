@@ -1,0 +1,60 @@
+{
+  "labels": "9d7445b64ffed2e2762b0b8cb6b84535fe3ab0a8c2375288db16a1ff8e3801f7",
+  "candidates": [
+    {
+      "model": "jev-1.16.0",
+      "version": "8d2899e98774c33277a53b4d560b28af4efb886294224df09750be00de6ee8b1",
+      "cutoff": 0.5,
+      "complete": true,
+      "passed": true,
+      "runs": [
+        {
+          "caught": 10,
+          "flagged": 0,
+          "failures": 0,
+          "passed": true
+        },
+        {
+          "caught": 10,
+          "flagged": 0,
+          "failures": 0,
+          "passed": true
+        },
+        {
+          "caught": 10,
+          "flagged": 0,
+          "failures": 0,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "model": "claude-opus-5-5",
+      "version": "c387970d090cc3d15b3e4e64da7b79bba30b909245a89b3f408ce72de321adc6",
+      "cutoff": null,
+      "complete": true,
+      "passed": true,
+      "runs": [
+        {
+          "caught": 10,
+          "flagged": 0,
+          "failures": 0,
+          "passed": true
+        },
+        {
+          "caught": 10,
+          "flagged": 0,
+          "failures": 0,
+          "passed": true
+        },
+        {
+          "caught": 10,
+          "flagged": 0,
+          "failures": 0,
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "chosen": "jev-1.16.0"
+}
