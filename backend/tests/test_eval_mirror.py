@@ -10,8 +10,13 @@ import pytest
 from langsmith import Client, schemas
 
 from evals import mirror
-from evals.__main__ import main
-from evals.dataset import build
+from evals.__main__ import ROOT, main
+from evals.dataset import Dataset, build
+
+
+def full() -> Dataset:
+    """Uploads mirror both splits once the held-out cases exist."""
+    return build().with_held_out(ROOT / "evals/held_out.json")
 
 
 @pytest.fixture
@@ -66,15 +71,16 @@ def test_sync_requires_upload_and_verifies_the_actual_mirror(client: MagicMock) 
     assert main(["sync", "--upload"]) == 0
     assert client.create_examples.call_count == 1 and not client.update_examples.called
     rows = client.list_examples()
-    assert len(rows) == 120 and "category" not in rows[0].inputs
+    assert len(rows) == 150 and "category" not in rows[0].inputs
+    assert sum(r.metadata["dataset_split"] == ["held-out"] for r in rows) == 30
     rows[0].outputs["categories"] = ["changed"]
     rows[1].inputs["description"] = "Changed"
     rows[2].metadata["dataset_split"] = ["changed"]
     with pytest.raises(mirror.MirrorError):
-        mirror.verify(client, build())
+        mirror.verify(client, full())
     assert main(["sync", "--upload"]) == 0
     assert len(client.update_examples.call_args.kwargs["updates"]) == 3
-    mirror.verify(client, build())
+    mirror.verify(client, full())
     assert "dummy" not in json.dumps([r.model_dump(mode="json") for r in client.list_examples()])
 
 
@@ -111,7 +117,7 @@ def test_experiment_attaches_each_checked_outcome_and_only_applicable_scores(
     monkeypatch.setattr(__main__, "RESULTS", tmp_path)
     monkeypatch.setattr(llm.Live, "tag", respond)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
-    mirror.sync(client, build())
+    mirror.sync(client, full())
     assert main(["development", "--live", "--upload"]) == 0
     client.create_project.assert_called_once()
     project = client.create_project.call_args
@@ -128,7 +134,7 @@ def test_experiment_attaches_each_checked_outcome_and_only_applicable_scores(
         assert part in project.args[0]
     runs = [call.kwargs for call in client.create_run.call_args_list]
     assert Counter(run["reference_example_id"] for run in runs) == {
-        e.id: 3 for e in client.list_examples()
+        e.id: 3 for e in client.list_examples() if e.metadata["dataset_split"] == ["development"]
     }
     assert {run["extra"]["metadata"]["trial"] for run in runs} == {1, 2, 3}
     assert all(run["outputs"]["answer"]["category"] == "shopping" for run in runs)

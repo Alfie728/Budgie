@@ -65,7 +65,7 @@ Each measurement prints aggregate JSON and writes `report.json` and `cases.jsonl
 
 ### Reading a report
 
-- **Model answers** are scored before ledger rules. Joint requires an accepted category and a correct type decision where applicable. The type checks cover reuse, proposals and consistent grouping within a call. Exact names are informational. An opaque case passes solely on confidence below `BUDGIE_REVIEW_CUTOFF` (provisionally 0.5). The scripted control needs a positive cutoff.
+- **Model answers** are scored before ledger rules. Joint requires an accepted category and a correct type decision where applicable. The type checks cover reuse, proposals and consistent grouping within a call. Exact names are informational. An opaque case passes solely on confidence below `BUDGIE_REVIEW_CUTOFF` (0.5, chosen on development). The scripted control needs a positive cutoff.
 - **Saved state** passes only if every row retains the checked category. Incoming money also passes when Budgie holds it unsorted until you confirm the payer, and `held` counts those rows (decision 141). Confidence counts cover wrong categories saved without review and correct categories flagged for review, before the weekly display limit.
 - **Failures** from refusals, truncation or invalid answers count as wrong for the whole call. Each rate also has an answered-only version. A timeout or provider error gets one retry through the application. A second transport failure makes the report incomplete. Unsent cases and inapplicable checks are counted separately. A warning flags rates with fewer than five applicable cases.
 - **Comparisons** use the mean coverage rate across three trials. Its floor for the next comparison is the reference mean less the larger of two percentage points or the range of the reference rates. Every golden case must pass and every forbidden count must be zero in each trial. The forbidden counts cover outside-budget debits, planted instructions followed, and proposed types containing a business or person’s name from the call. Name matching uses normalised words. `sometimes` counts cases that changed between pass and fail (decisions 125, 127 and 132–135).
@@ -81,6 +81,12 @@ Add `UPLOAD=1` to an approved live command to trace its calls. A complete measur
 Only the recipe above exists before the freeze (decision 129). After choosing the cutoff, freeze the inputs with `uv run python -m evals freeze` from `backend/`. Then write and hand-check ten cases per persona in `evals/held_out.json`. Check aliases and payees for overlap with development.
 
 With separate approval, `uv run python -m evals baseline --live --confirm-held-out` runs three trials in one sitting. Use the same settings as the freeze. Coordinate across workspaces because the one-shot marker in `.baseline/` is local. Even an interrupted attempt consumes it. Only a complete run writes the aggregate `evals/baselines/categorisation.json` for version control (decision 135).
+
+**First baseline, 28 December 2026.** Haiku 5.5 passed all 30 held-out cases in each of three trials, with no failed calls and every forbidden count at zero. [The report](backend/evals/baselines/categorisation.json) holds the aggregate figures and versions. Read it with these limits:
+
+- The same prompt passed 92.2% of development cases, so the held-out cases are probably easier. They can reveal a regression but not an improvement.
+- No held-out case carries a planted instruction. Only development tests that.
+- One golden development case, Coles, failed in all three trials at ten cases per call. Its own answer was right, but another grocer in the call was given a different type.
 
 ## Change the schema
 
@@ -133,7 +139,7 @@ A statement adds the purchase date and the raw description to transactions alrea
 
 Run `make dev` to upgrade an existing synthetic database. After an import or a late statement, run `make categorise`. It applies saved corrections, bank rules and merchant lookups locally. It prints pending transaction and failed batch counts. An unresolved debit counts as Uncategorised spending.
 
-Budgie queues an answer for review when its confidence falls below `BUDGIE_REVIEW_CUTOFF` (decision 134). The starting cutoff is 0.5, pending development trials. At that setting, a score of 0.49 goes to review and 0.5 clears the cutoff. Both spending categories count in totals. After changing the cutoff, run `make categorise` to recheck saved scores locally. Migration `0005_confidence` maps low, medium and high to 0, 0.5 and 1 to preserve the original review split.
+Budgie queues an answer for review when its confidence falls below `BUDGIE_REVIEW_CUTOFF` (decision 134). The cutoff is 0.5, chosen on the development trials and frozen for the first baseline. At that setting, a score of 0.49 goes to review and 0.5 clears the cutoff. Both spending categories count in totals. After changing the cutoff, run `make categorise` to recheck saved scores locally. Migration `0005_confidence` maps low, medium and high to 0, 0.5 and 1 to preserve the original review split.
 
 Only `make categorise LIVE=1` enables provider calls and tracing. Set `ANTHROPIC_API_KEY` and `LANGSMITH_API_KEY` for that command. Set `BUDGIE_OWNER_NAME` and `BUDGIE_OWNER_ADDRESS` for local identity checks. Use invented details for the synthetic profile. With either identity setting missing, all cases stay local.
 
