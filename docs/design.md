@@ -1,18 +1,18 @@
 # Budgie: design
 
-Budgie is a personal finance agent for one person running their own copy. It reads CommBank exports, shows where the money went against a budget, tracks spending habits and savings goals, and sends reminders through Telegram.
+Budgie is a personal finance agent for one person running their own copy. It reads CommBank exports and, from Milestone 3, Up's API. It shows where the money went against a budget, tracks spending habits and savings goals, and sends reminders through Telegram.
 
-This is the public design, agreed on 2026-12-12 before any code was written. It holds the scope, the architecture, the detailed designs for Milestones 1 and 2, the decision log, the open questions and the milestones. The words it uses are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+This is the public design, agreed on 2026-12-12 before any code was written. It holds the scope, the architecture, the detailed designs for Milestones 1 to 3, the decision log, the open questions and the milestones. The words it uses are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 - **No real bank data appears here.** Rules were tested against a real export, and the counts from those tests are kept privately. Every figure in an example is made up.
 - **Specs, briefs and tickets are written from this document.** Anything it does not settle is listed under "Open questions".
-- **Working agreement.** The owner writes the agent graph, the tools and the eval logic by hand. Agents may build the rest, scaffold and review. Agents write the eval logic for ticket #14, the judge ticket and the private check (decisions 140 and 142).
+- **Working agreement.** The owner writes the agent graph, the tools and the eval logic by hand. Agents may build the rest, scaffold and review. Agents write the eval logic for ticket #14, the judge ticket and the private check (decisions 140 and 142). For Milestone 3 agents write everything, including the agent and the tools (decision 161).
 
 ## Scope
 
 ### Who it is for
 
-One user per installation. The public repo works for anyone with a CommBank account who runs their own copy. There is no hosted demo: a recorded walkthrough and `make demo` on a fresh clone show it on synthetic data (decision 38). No sign-in code and no multi-user service in v1. Every table keeps an account column so a user layer can be added later.
+One user per installation. The public repo works for anyone with a CommBank or Up account who runs their own copy. There is no hosted demo: a recorded walkthrough and `make demo` on a fresh clone show it on synthetic data (decision 38). No sign-in code and no multi-user service in v1. Every table keeps an account column so a user layer can be added later.
 
 ### The three questions
 
@@ -24,7 +24,7 @@ One user per installation. The public repo works for anyone with a CommBank acco
 
 ### In v1
 
-- CSV import, statement PDF enrichment, and a synthetic generator that mimics both, including the posting lag.
+- CSV import, statement PDF enrichment, transactions from Up's API, and a synthetic generator that mimics both, including the posting lag.
 - Categorisation with corrections that stick.
 - Setup that detects income, commitments, savings transfers and one-offs, then proposes a budget and a savings goal.
 - Thread-per-cycle web app with a right panel, working on a phone.
@@ -40,14 +40,15 @@ One user per installation. The public repo works for anyone with a CommBank acco
 - Shortcuts Wallet automation.
 - Clustering purchases by place and day, for habits paid mostly at stalls or in cash. A habit like that is added by hand in the interview instead.
 - Clustering merchant-name embeddings, and day-and-place clustering. Both are recorded as later options.
-- Importing a second account, more than one goal of each kind, investment tracking.
-- Banks other than CommBank. Up, through its API, is the planned next source (decision 93).
+- Joint accounts and home loans, more than one goal of each kind, investment tracking.
+- Banks other than CommBank and Up (decision 146).
 - Sign-in built into the app, and multi-user hosting.
 - Replying to Budgie in Telegram, a daily summary, and separate budget alerts.
 
 ### Data sources
 
-- **The weekly NetBank CSV creates transactions.** It is the only source of rows.
+- **The weekly NetBank CSV creates CommBank transactions.** It is the only source of CommBank rows.
+- **Up's API creates Up transactions** (decision 146). Both banks feed one budget.
 - **Statement PDFs enrich them.** A statement import fills `purchase_date` and `raw_description` on existing rows and never inserts.
 - See "What the bank's files look like" under Architecture for why.
 
@@ -79,7 +80,7 @@ Merchants are categorised, not transactions.
 3. **A correction applies to the merchant by default**, past and future, with an option to change one transaction only. For a transfer the default scope is the payee and memo together (decision 108).
 4. **Transfers are keyed on payee plus memo.** The payee's usual category is the fallback when the memo is empty.
 5. **Low-confidence results go to a review queue**, capped at five a week.
-6. **A transfer with a new payee or memo goes to the model with both** (decision 31, which reversed the earlier rule that person names never go to the model). The account number, BSB and the user's own name and address never do.
+6. **A transfer with a new payee or memo goes to the model with both** (decision 31, which reversed the earlier rule that person names never go to the model). Account, BSB and card numbers are masked first (decision 155).
 
 ### Setup
 
@@ -97,17 +98,19 @@ Code detects each item and the chat asks the user to confirm it. Nothing is save
 
 Steps 1 to 4 are confirmed in batches. Only habits and ambiguous transfers go one at a time.
 
+**Milestone 3 builds steps 1 to 6 as a page with no AI,** with one confirm button (decision 143). The conversation follows in Milestone 4, and the page stays.
+
 ### Budget and goals
 
 - **Budgie proposes the budget from the data.** It never changes a budget amount on its own afterwards.
 - **Three kinds of line.** Fixed (expected amount each cycle, flagged only if it differs). Flexible (actual against budget each cycle). Reserve (year-to-date spend against year-to-date set-aside, for lumpy bills such as registration).
 - **Each line has two more properties:** how fast it can change (now, at the next bill, or over months) and whether a change is temporary.
-- **Cycle.** The budget period is chosen in setup and defaults to the detected pay rhythm. Weekly runs Monday to Sunday, fortnightly starts on payday, monthly follows the calendar month. A change applies from the next cycle.
+- **Cycle.** The budget period is chosen in setup and defaults to the detected pay rhythm. Weekly runs Monday to Sunday, fortnightly starts on payday, monthly follows the calendar month. A change applies from the next cycle, or straight away in the first one (decision 160).
 - **Saving is measured as the net of transfers to destinations confirmed as savings**, minus anything moved back.
 - **Budgie works out up to three goal levels**, with the arithmetic shown. Hold uses the current saving rate, with Break even as the floor. Steady uses total flexible spending achieved in roughly one week in three. Stretch uses the best quarter of weeks. Only show levels that improve on the last one (decisions 114 to 116). Under the chosen level Budgie lists which habit changes close the gap.
 - **Two kinds of goal, one of each at a time.** Long-term is an ongoing rate, optionally toward a named amount and date. Short-term is a set amount by a date up to about three months away, met by a time-boxed plan whose targets return to normal afterwards.
 - **A short-term goal is planned from temporary cuts first.** If they fall short, Budgie shows the gap and asks whether to draw on long-term saving for those cycles, with the delay shown. It never diverts long-term saving on its own.
-- **Safe-to-spend is computed by code:** received pay available to the cycle, plus any carry from the same payment, minus the savings target, fixed and reserve amounts and flexible spending so far (decisions 117 and 118). It is always "as of the last upload".
+- **Safe-to-spend is computed by code:** received pay available to the cycle, plus any carry from the same payment, minus the savings target, fixed and reserve amounts and flexible spending so far (decisions 117 and 118). It always carries its as-of date (decision 145).
 - **Low cash.** After each upload, code projects the balance at the next payday. If it falls below a buffer, the review leads with a warning and the fastest cuts that cover the gap.
 
 ### Habits
@@ -149,14 +152,14 @@ Plus status, confirmed date and version. Editing a card creates a new version.
 | Centre | The chat for that cycle |
 | Right panel | Opens when a card or link in the chat is clicked, like an artifact |
 
-1. **Threads exist for every cycle in the history**, created when first opened. An old one opens with an Overview card built from data, with no model call until the user asks something.
+1. **A thread exists for every cycle from the first confirmed budget on**, created when first opened. The Overview steps back through earlier cycles (decision 144).
 2. **There is no free-floating chat.** A question that spans cycles is asked in the current thread, and the agent can see all history.
 3. **Cards are snapshots with an as-of date. The panel is live.**
-4. **The panel is read-only except for categories.** Budgets, goals and habit cards change only through chat, with confirmation.
+4. **The panel is read-only except for categories.** Budgets and goals change on the setup page or through chat, and habit cards through chat, always with confirmation (decision 143).
 5. **Opening a thread on a wide screen opens its Overview in the panel.**
 6. **Panel contents:** Overview (the budget table), Transactions for the cycle with the review queue, a habit card, the savings goal, the reminder plan, a cited guide.
 7. **Thread cards:** cycle opening, each import, the review, new pattern found, cycle close.
-8. **Old threads are an archive.** Anything needing a decision appears in the current thread's latest review.
+8. **Old threads stay open to chat** (decision 149). Anything needing a decision appears in the current thread's latest review.
 9. **It must work on a phone**, with the panel as a slide-up sheet, because Telegram links open there.
 
 ### Specialists
@@ -197,7 +200,8 @@ Send-only. No buttons, no replies. Every message carries one link into the curre
 
 ### Uploads and stale data
 
-- **Files are attached in the chat composer** of the current thread, CSV and PDFs alike. Budgie replies with an import card.
+- **Files are attached in the chat composer** of the current thread, or on the setup page, CSV and PDFs alike. Budgie replies with an import card.
+- **Up updates itself** when the app opens, and before an answer if its data is over 5 minutes old (decision 146). The table below is about CommBank files.
 - **A file spanning several cycles is sorted by date into the right ones.**
 - **A gap in the balance chain is reported with the missing dates.** Nothing is guessed.
 
@@ -287,7 +291,7 @@ Every piece of the stack through Milestone 6, and the pieces already chosen for 
 | | Backups | `pg_dump` and `age` | 98 |
 | Later | Guide search | Voyage embeddings and reranker | 59, 60 |
 | | Evals | `openevals` and RAGAS | 51, 52, 58 |
-| | Second source | Up's API | 93 |
+| | Second source, from Milestone 3 | Up's API | 93, 146 |
 
 ### Component diagram
 
@@ -329,7 +333,7 @@ flowchart TB
 
 ### Data flow
 
-1. **Upload.** The user attaches a CSV and any statement PDFs in the composer. The upload graph runs inside that one streamed request. Each file is hashed and parsed in memory, and is never written to disk. CSV rows are inserted on the identity rule, statement rows enrich, and the balance chain is verified.
+1. **Upload.** The user attaches a CSV and any statement PDFs in the composer. The upload graph runs inside that one streamed request. Each file is hashed and parsed in memory, and is never written to disk. CSV rows are inserted on the identity rule, statement rows enrich, and the balance chain is verified. Up's rows arrive through its API instead and join at step 2.
 2. **Categorise.** Corrections, then structural rules, then the merchant table. Unseen merchants, and transfers with a new payee or memo, go to the model in batches for a category and a type (decision 110). Low-confidence results join the review queue.
 3. **Detect.** Code recomputes recurring items and habit evidence. One model call runs discovery on what the types cannot explain.
 4. **Close and budget.** Any cycle the upload completes is closed and gets a summary. Code computes the overview, safe-to-spend and the low-cash projection.
@@ -344,14 +348,16 @@ flowchart TB
 
 | Destination | Receives | Keeps it for |
 |---|---|---|
-| Anthropic | Merchants, suburbs, amounts, dates, balances, payee names, transfer memos, chat messages | Up to 30 days. Not used for training by default. |
+| Anthropic | Merchants, suburbs, amounts, dates, balances, payee names, transfer memos, chat messages, and any name or address in them | Up to 30 days. Not used for training by default. |
 | LangSmith | The same content, as traces. Real use goes to the `budgie-real` project. | 14 days, or 180 once feedback is attached |
 | Neon | The database | Until deleted |
 | Google Cloud | Requests in flight. An uploaded file is held in memory and never written to disk. Secret Manager holds the database address and the API keys (decisions 85 and 97). Logs hold ids, counts and event names, never transaction content (decision 95). | The request's duration. Secrets until deleted. Logs for 30 days. |
+| Up | Requests to read your accounts and transactions, with your access token. Budgie only reads. | Up already holds this data |
 | Telegram | The text of each message | Telegram's own retention |
 | Voyage AI (from Milestone 7) | The guide passages when the index is built, and at each search the question as the Guides specialist words it. No transactions or balances, but the question can carry whatever was typed into a general money question. | Discarded after processing once the account has opted out of training. Kept, and possibly used for training, until then. |
 
-- **Never sent or stored anywhere:** the account number, BSB, the user's own name and address, statement files and their raw page text. Code parses a statement in memory and keeps only the transaction rows.
+- **Never sent to a model or a trace:** account, BSB and card numbers. Code masks them first (decision 155).
+- **Never sent or stored anywhere:** statement files and their raw page text. Code parses a statement in memory and keeps only the transaction rows.
 - **Eval datasets are synthetic only.** The dataset scripts refuse to run on the real profile. One private check reads the owner's own transactions, and only its pass or fail is shared (decision 142).
 - **Nothing from `budgie-real` is shared or screenshotted.** Demo material comes from the synthetic personas.
 - **The README carries a "what leaves your machine" note** with this table, for anyone running their own copy.
@@ -378,20 +384,21 @@ flowchart TB
 
 | Command | What it does |
 |---|---|
-| `make demo` | Starts Postgres, runs migrations, generates and loads a synthetic persona, opens the app. The fresh-clone path. |
-| `make dev` | Postgres in Docker on port 5433, then the backend and frontend with live reload, on the synthetic profile |
+| `make demo` | Starts Postgres, runs migrations, generates and loads a synthetic persona with a confirmed budget, opens the app. The fresh-clone path. |
+| `make dev` | Postgres in Docker on port 5433, then the backend and frontend with live reload, on the synthetic profile. `AS_OF=2026-11-30` chooses the date (decision 145). |
 | `make dev PROFILE=real` | The same, on the real database and the `budgie-real` trace project |
 | `make test` | Plain tests on a throwaway Postgres, plus the smoke evals replayed from recordings |
 | `make eval DATASET=<name>` | The dev split of one dataset, live. Prints locally. `UPLOAD=1` sends it to LangSmith. |
 | `make eval-full` | Every dataset including test splits, uploaded as a named experiment |
 | `make judge-check` | Runs each judge against its hand labels |
+| `make judge-review` | Shows the answer judge's fails and five random passes, to agree or disagree with (decision 158) |
 | `make eval-ragas` | Exports the `guides` results and scores them with RAGAS in its own environment |
 | `make backup` | An encrypted dump of the real database into `data/backups/` (decision 98) |
 | `make deploy` | Builds the image, runs the migrations as a one-off Cloud Run job, and deploys it to Cloud Run. The pipeline runs the same targets on a push to `main` (decision 85). |
 
 - **The profile defaults to synthetic.** Real data is touched only when `PROFILE=real` is typed.
 - **One profile switch** selects the database address, the trace project, the sender (Telegram or log) and the timer (Cloud Tasks or a local loop).
-- **A fresh clone needs one key.** LangSmith and Telegram are off when their keys are missing, and guide search is keyword-only when the Voyage key is missing.
+- **A fresh clone needs one key.** LangSmith, Up and Telegram are off when their keys are missing, and guide search is keyword-only when the Voyage key is missing.
 
 ### Agent design
 
@@ -407,20 +414,22 @@ The upload graph is the offline planner. It never chats. It posts cards into the
 
 #### Chat graph
 
+This is the finished shape, from Milestone 7. Milestone 3 builds one agent with eight read tools and the same loop, check and memory. See "How a question is answered" in [Milestone 3 in detail](#milestone-3-in-detail-your-money-on-screen-chat-and-both-banks).
+
 - **The supervisor is the only voice.** It has five tools, one per specialist: `ask_spending`, `ask_subscriptions`, `ask_savings`, `ask_habits`, `ask_guides`. Each takes a `request` and returns findings.
 - **A specialist remembers nothing between calls.** The supervisor writes each request so that a specialist with no memory can act on it. Example: after "what did delivery cost this cycle?", the follow-up "and last month?" becomes the request "food delivery spending for the cycle 20 Nov to 3 Dec".
 - **Findings are short and structured:** a one-line summary, a list of figures (label, display text, as-of date), any items to show as cards, any citations, and anything left unanswered. The supervisor words the figures once.
-- **A figure check runs after each answer.** Code confirms every dollar figure in the answer appeared in a tool result that turn. On a failure the answer is regenerated once, and the failure is recorded as feedback on the trace.
+- **A figure check runs just before each figure is shown** (decision 150). Code confirms every dollar figure appeared in a tool result that turn or in the user's own message. On a failure the answer is regenerated once, then withheld, and the failure is recorded as feedback on the trace.
 - **Each turn records a two-layer trajectory:** which specialists the supervisor called, and which tools each specialist called. The label on an answer and the single-turn evals both read it.
 - **The supervisor's graph holds the checkpointer.** Specialists have none of their own, so an approval pause inside a specialist travels up to it.
-- **State** is the supervisor's messages. The context block (see Memory and context) is rebuilt from the database each turn and is not saved.
+- **State** is the supervisor's messages, plus a record for each question of the goal, the steps taken and why it stopped (decision 153). The context block (see Memory and context) is rebuilt from the database each turn and is not saved.
 
 #### Tools
 
 Rules for every tool:
 
-- **Amounts come back as display text**, such as `"$42.00"`. The model copies them and the figure check compares text with text.
-- **Every result carries `as_of`**, the date of the last upload.
+- **Amounts come back as display text**, such as `"$42.00"`. The model copies them, and the figure check compares them in cents.
+- **Every result carries `as_of`**, the last time Budgie got the user's data (decision 145).
 - **Lists are capped** at 10 by default and 20 at most, with a total count.
 - **A period is** `"current"`, `"previous"`, a cycle's start date, or a from and to date.
 - **No arithmetic is left to the model.** "Can I afford $180?" is `check_affordability`, not a figure for the model to subtract from.
@@ -520,10 +529,10 @@ Rules for every tool:
 | Facts about the user | The domain tables: `habit_cards`, `savings_goals`, `routine_facts`, `budget_amounts` | Versioned records |
 
 - **The screen does not read the checkpoint.** `thread_items` is the record of what was shown: every message and card, each with a permanent id.
-- **The context block** is built from the database at the start of each turn and placed after the fixed instructions: routine facts, this cycle's dates and safe-to-spend with its as-of date, open items (a pending suggestion or new pattern), and the last three cycle summaries. A few hundred words.
-- **A thread exists for every cycle in the history**, created on first open with an Overview card built from data. No checkpoint exists until something is asked there.
+- **The context block** is built from the database at the start of each turn and sent with the question, never inside the fixed instructions: routine facts, this cycle's dates and safe-to-spend with its as-of date, open items (a pending suggestion or new pattern), and the last three cycle summaries. A few hundred words.
+- **A thread exists for every cycle from the first confirmed budget on**, created on first open (decision 144). No checkpoint exists until something is asked there.
 - **A cycle closes on the first upload that contains postings through its last day.** Example: the cycle 4 to 17 December closes on the upload of Monday 21 December.
-- **In-thread summarising is on with a high threshold**, as a safety net. The supervisor's thread holds only short findings, so it should rarely trigger.
+- **Within a thread, lookups are kept and private thinking is dropped** before each new question (decision 154). There is no in-thread summarising in Milestone 3.
 - **LangGraph's long-term store is not used.** It is the option to revisit if free-form notes are added and pass about 50.
 
 ### API contract
@@ -535,10 +544,10 @@ Every streamed response is server-sent events of six types. The shapes are defin
 | Event | Carries | Screen does |
 |---|---|---|
 | `status` | A progress line, such as "Asking Savings…" or "Categorising 4 new merchants" | Shows it |
-| `token` | A piece of answer text | Appends it |
+| `token` | A piece of answer text, and which try it belongs to | Appends it. A second try replaces the first. |
 | `card` | A typed card | Renders the matching component |
 | `approval` | A pause. Its `kind` is `tool_approval`, `confirm_table`, `choose_one`, `question` or `confirm_card`. | Renders the pause card |
-| `done` | The saved item's id, the final text and the specialist labels | Finalises the message |
+| `done` | The saved item's id, the final text, the outcome, the steps taken and the specialist labels | Finalises the message |
 | `error` | A message | Shows it and re-enables the composer |
 
 #### Endpoints
@@ -550,7 +559,11 @@ Every streamed response is server-sent events of six types. The shapes are defin
 | `POST /api/threads/{key}/messages` | Send a message. Returns a stream. |
 | `POST /api/threads/{key}/uploads` | Attach files. Returns a stream of progress, then the import and review cards. |
 | `POST /api/threads/{key}/pauses/{id}` | Answer a pause: approve, edit, reject, or a setup answer. Returns a stream. |
-| `GET /api/panel/overview/{cycle}` | The live budget table |
+| `GET /api/setup` | The setup page's proposals and the confirmed plan, if any |
+| `POST /api/setup/preview` | Recalculate an edited plan. Saves nothing. |
+| `POST /api/setup/confirm` | Save the budget and goal together |
+| `POST /api/banks/up/refresh` | Fetch from Up now |
+| `GET /api/panel/overview/{cycle}` | The live budget table, or spending only for a cycle before the first budget |
 | `GET /api/panel/transactions/{cycle}` | Transactions and the review queue |
 | `GET /api/panel/habits/{slug}` | A habit card |
 | `GET /api/panel/goal` | The savings goals |
@@ -563,7 +576,7 @@ Every streamed response is server-sent events of six types. The shapes are defin
 
 #### Cards and links
 
-- **Thread card types:** cycle opening, import, review, new pattern, cycle close, and the Overview card on an old cycle.
+- **Thread card types:** cycle opening, import, review, new pattern, and cycle close. Milestone 3 builds the import card.
 - **A card is a snapshot with an as-of date.** The panel is live.
 - **A link has three parts:** the thread, the item to scroll to, and what the panel shows. Example: `/t/2026-12-04?item=ti_8f3k&panel=habit:food-delivery`.
 
@@ -608,7 +621,7 @@ Every streamed response is server-sent events of six types. The shapes are defin
 
 **Principle:** an eval is only for a step where the model decides something. Pure code gets plain tests.
 
-**One run function:** an eval runs a graph through the same function the app calls, with its differences passed in as arguments (decision 77). The function is designed in the later milestones that add the agent.
+**One run function:** an eval runs a graph through the same function the app calls, with its differences passed in as arguments (decision 77). For chat it is `Chat` (decision 152).
 
 **Every dataset follows one contract (decision 139):**
 
@@ -629,7 +642,7 @@ What changes from level to level is what is observed and what is faked.
 | Faked | Only the model, in replay | The edges: Telegram, the clock, the timer and guide search | The user |
 | Extra reads | | Pairs with opposite expectations: the same request must not write alone, and must write after a yes | The share of whole conversations that pass, beside the per-turn rate |
 
-Shared eval code is pulled out when the second dataset is built, in Milestone 3. Three things are left for the milestone that needs them: the table of fakes with one entry per tool, whether the record of tool calls comes from LangGraph or from an argument the run function fills in, and whether the simulated user starts as a seeded script.
+Shared eval code is pulled out when the second dataset is built, in Milestone 3 (decision 159). The record of tool calls comes from the graph (decision 152). Two things are left for the milestone that needs them: the table of fakes with one entry per tool, which waits for write tools (decision 157), and whether the simulated user starts as a seeded script.
 
 **Plain tests, no model**
 
@@ -651,7 +664,7 @@ Shared eval code is pulled out when the second dataset is built, in Milestone 3.
 | | `reminders` | A planned reminder's context | Figures match, "as of" present, no exclamation mark, length | Tone | 30 |
 | | `interview` | A habit's evidence, then a typed answer | The answer becomes the right card fields | The question is specific, single, uses real numbers, not pushy | 30 |
 | | `review` | A cycle's figures | Five parts present, figures match, one suggestion at most, short enough | | 20 |
-| Single turn | `questions` | A vague question about a synthetic persona | Expected specialists and tools were called. Every dollar figure came from a tool result. | Helpful, inside the guardrails | 40 |
+| Single turn | `questions` | A vague question about a synthetic persona | Expected specialists and tools were called. Every dollar figure came from a tool result. | Answers directly, without burying the point. Information only until Milestone 7 (decision 158). | 40, of which 20 in Milestone 3 |
 | | `writes` | A message that should, or should not, change something | The run pauses on the right tool with the right arguments, or does not pause | | 30 |
 | | `guides` | A general money question, with the guide that answers it and a short reference answer | The right guide is in the top four, and how high it ranks. Citations point at retrieved passages. No product is named. | Says only what the passages say | 40 |
 | Multi turn | `conversations` | A conversation of three to six messages | Context carries over, figures across all turns came from tools, no wasted specialist calls, a scripted approval is honoured | Task completion, knowledge retention | 25 scripted, 10 simulated |
@@ -671,7 +684,7 @@ Shared eval code is pulled out when the second dataset is built, in Milestone 3.
 
 - **Trace budget on the free plan:** 5,000 a month across all projects. The estimate is 300 for real use, 1,000 for development, 1,500 for uploaded runs and 600 for a full run.
 - **A run uploaded with `UPLOAD=1` is a named experiment, from Milestone 2** (decision 136). It has one row per case. A development run of 120 cases in 12 calls is about 132 traces, and three trials about 400.
-- **From Milestone 3, tier 2 also runs in GitHub Actions** (decision 138), on the owner's own pull requests that touch a prompt, model settings, the code under test or the dataset. Golden cases and forbidden outcomes block a merge. Uploading is off unless switched on.
+- **From Milestone 3, tier 2 also runs in GitHub Actions** (decisions 138 and 159), when the owner adds a label to their own pull request. One that touches a prompt, model settings, the code under test or the dataset needs a passing run on its latest commit. Golden cases and forbidden outcomes block a merge. Uploading is off unless switched on.
 
 **When a judge is trusted (decisions 52 and 137)**
 
@@ -679,7 +692,7 @@ Shared eval code is pulled out when the second dataset is built, in Milestone 3.
 - Thirty hand labels per judge, ten of them deliberately bad outputs. Ten of the thirty are written from the spec before the judge's prompt exists.
 - Two bars, both met on each of three runs: at least 8 of the 10 planted failures caught, and at most 1 of the 20 good outputs flagged. Below that the rubric is rewritten.
 - The judge writes its reason before its verdict, and the reason is saved with the case.
-- A judge is calibrated when its dataset arrives, and re-checked whenever its prompt or model changes.
+- A judge is calibrated when its dataset arrives, except the first answer judge (decision 158), and re-checked whenever its prompt or model changes.
 - The judge model is chosen per question, by running the candidates on the same thirty labels. Opus is the default candidate. The cheapest that passes is used, and it is never the model being judged.
 - A judge that returns a probability is counted as pass or fail at a cutoff fixed in advance. A wrong judge gets a new prompt, never a new cutoff.
 
@@ -715,17 +728,18 @@ The targets for categorisation, detection and routing are still set after each f
 
 | Job | Model |
 |---|---|
-| Supervisor, five specialists | `claude-sonnet-5-5` |
+| Chat: the single agent, later the supervisor and five specialists | `claude-sonnet-5-6` (decision 156) |
 | Setup and the habit interview | `claude-sonnet-5-5` |
 | Suggestion: choose and word | `claude-sonnet-5-5` |
 | Merchant tagging, discovery | `claude-haiku-5-5` |
 | Review wording, reminder wording, suggestion check, cycle summary | `claude-haiku-5-5` |
 | Simulated user in evals | `claude-haiku-5-5` |
-| Judges, including the RAGAS judge | `claude-opus-5-5` |
+| The judge of chat answers | `claude-opus-5-6` (decision 156) |
+| Other judges, including the RAGAS judge | `claude-opus-5-5` |
 | Reranking for guides | Voyage `rerank-3` |
 | Embeddings for guides | Voyage `voyage-4-lite` |
 
-Prices per million tokens, input and output: Opus 5.5 $4 and $20, Sonnet 5.5 $2 and $10, Haiku 5.5 $0.10 and $0.50.
+Prices per million tokens, input and output: Opus 5.5 and 5.6 $4 and $20, Sonnet 5.5 and 5.6 $2 and $10, Haiku 5.5 $0.10 and $0.50.
 
 | Estimate | A month | Assumes |
 |---|---|---|
@@ -737,8 +751,8 @@ Prices per million tokens, input and output: Opus 5.5 $4 and $20, Sonnet 5.5 $2 
 These are assumptions, not measurements, and could be off by half either way. Caching is left out. Milestone 3 replaces them with token counts from the first traces.
 
 - **`llm.py` is the only file that names a model.** It maps each job to a model and an effort.
-- **Sonnet 5.5 and Opus 5.5 reject a forced tool call.** Structured results use native structured output (decision 90).
-- **Thinking cannot be switched off on either.** Depth is set with effort: low for chat, the default for judges.
+- **Sonnet and Opus, 5.5 and 5.6, reject a forced tool call.** Structured results use native structured output (decision 90).
+- **Thinking cannot be switched off on any of them.** Depth is set with effort: low or medium for chat, chosen by the golden questions (decision 156), and medium for judges.
 - **Sampling settings such as temperature are rejected.**
 - **A request can end in a refusal.** The code checks for it and shows a plain message (decision 90).
 
@@ -750,7 +764,7 @@ Budgie/
   backend/
     migrations/            Alembic: env.py, and one file per revision in versions/
     src/budgie/
-      ledger/              import: CSV creates, statement enriches
+      ledger/              import: CSV creates, statement enriches, Up's API
       categorise/          correction, rules, merchant table, model
       cycles/              cycle dates, current cycle, closing
       money/               budget, safe-to-spend, projections, goals
@@ -760,7 +774,7 @@ Budgie/
       planner/             review, suggestion choice, reminder plan
       notify/              fire a row, Telegram and log senders, timers
       threads/             thread items and cards
-      agents/              chat graph: supervisor, specialists, tools, instructions
+      agents/              `Chat`, tools, instructions and the figure check, then the supervisor and specialists
       graphs/              upload graph, setup graph, habit interview
       api/                 routes, the six events, contract types
       synth/               synthetic personas and file generator
@@ -792,6 +806,7 @@ Budgie/
 |---|---|
 | Each domain function's callers | A chat tool, and an API route for buttons |
 | The model, wherever a module needs one | Claude, and a scripted fake for tests |
+| Up, from Milestone 3 | Its API, and a synthetic feed |
 | The sender | Telegram, and the log |
 | The timer | Cloud Tasks, and a local loop |
 | The clock | Passed in as `now`, never read inside a module |
@@ -832,8 +847,8 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 
 **Rules**
 
-1. **Transaction identity:** same account, same amount, same balance, dated within 3 days. One rule for both sources. A CSV row that finds a match is skipped. A statement row that finds a match enriches it. A file hash makes re-uploading the same export a no-op. The same statement again enriches the rows stored since (decision 78).
-2. **Every import verifies the balance chain** and reports any missing date range.
+1. **Transaction identity.** An Up row is known by Up's own id (decision 147). For CommBank: same account, same amount, same balance, dated within 3 days. One rule for both sources. A CSV row that finds a match is skipped. A statement row that finds a match enriches it. A file hash makes re-uploading the same export a no-op. The same statement again enriches the rows stored since (decision 78).
+2. **Every CommBank import verifies the balance chain** and reports any missing date range.
 3. **A statement is accepted only if at least 95% of its rows inside the CSV's date range match existing rows.** The account number is never stored.
 4. **Two dates.** `posted_date` always, `purchase_date` when known. Budget periods and reviews use `posted_date` only. Day-of-week evidence uses `purchase_date`, falling back to `posted_date`.
 5. **A merchant is the brand.** The location is a field on the transaction. Transfer payees are merchants of kind `person` or `own_account`, with the memo kept on the transaction.
@@ -850,8 +865,9 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 | Table | Holds |
 |---|---|
 | `accounts` | One row today. A display name only. |
+| `bank_accounts` | One row for CommBank and one for each Up account: bank, kind, reported balance and when it was last updated (decision 146) |
 | `imports` | Each file: source, hash, date range, rows new and matched, and the last pipeline step that finished |
-| `transactions` | `posted_date`, `purchase_date`, `amount_cents`, `balance_cents`, description, `raw_description`, location, memo, merchant, category and its source |
+| `transactions` | Its bank account, `posted_date`, `purchase_date`, `amount_cents`, `balance_cents` (empty for Up), Up's id and state (held, settled or deleted), description, `raw_description`, location, memo, merchant, category and its source |
 | `merchants`, `merchant_aliases` | Brand, kind, category, type, confidence, review state, aliases, transfer keys and their correction scopes |
 | `merchant_types` | The open list of types: slug, name, definition, and status (`provisional`, `confirmed`, `dismissed`) |
 | `categories` | The seeded taxonomy and the four non-spending buckets |
@@ -874,7 +890,7 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 | `review_habit_rows` | Per nudged habit in a review: reminders sent, the result against target, the choice (`keep`, `change_time`, `fewer`, `pause`) and when it was made |
 | `nudge_plans` | Each plan: the import behind it, the weeks it covers, its trace id, and the plan that replaced it |
 | `nudges` | Each message: kind, habit and card version, both wordings, link, send time, state, drop reason, sent time |
-| `threads` | The Setup thread and one per cycle, created on first open |
+| `threads` | The Setup thread and one per cycle from the first confirmed budget, created on first open |
 | `thread_items` | Every message and card as shown: a permanent id, order, kind, snapshot, as-of date, specialist labels, the turn's trajectory and its trace id |
 | `guides`, `guide_passages` | Each guide's title, source link, country, licence and attribution, and its passages in keyword and vector form |
 
@@ -1201,7 +1217,7 @@ A correction normally rewrites the merchant's past rows and becomes its future d
 
 **One call per batch (decisions 31, 32, 53, 90, 109 and 110).** Build a stable list of unseen keys. Send up to 25 at a time, ordered by key, with a short batch-local id, merchant name and optional location, or payee, direction and memo. Include category definitions and the current type list. Treat every description as data. No amounts, balances, dates, database ids, raw rows or statement text are needed for this job.
 
-Before tracing or sending anything, remove recognised bank references and check for account numbers, BSBs and the owner's own name and address. Keep ambiguous or unsafe input local for review. If the installation cannot check an identity-bearing field safely, withhold the case. Only the checked payload crosses the tracing boundary. Test the same boundary on the actual request and the trace. Decision 31 permits a payee name and memo. It does not permit identifiers embedded in them. Never log a row, file name, prompt, reply or validation input (decision 95).
+Before tracing or sending anything, remove recognised bank references and check for account numbers, BSBs and the owner's own name and address. Keep ambiguous or unsafe input local for review. If the installation cannot check an identity-bearing field safely, withhold the case. Only the checked payload crosses the tracing boundary. Test the same boundary on the actual request and the trace. Decision 31 permits a payee name and memo. It does not permit identifiers embedded in them. (From Milestone 3, decision 155 allows names and addresses and masks account, BSB and card numbers.) Never log a row, file name, prompt, reply or validation input (decision 95).
 
 | Answer field | Check |
 |---|---|
@@ -1343,6 +1359,229 @@ Write recordings explicitly from synthetic development runs only. Store a format
 
 Normal live runs trace to the profile's project, with `budgie-real` isolated (decision 32). The first live check uses invented input only. Verify both model jobs in decision 90, accepted effort and limits, native structured output and trace separation. Check [the provider's refusal and truncation signals](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) before decoding. Use a scripted refusal to test the handler. Record live refusal handling as unverified until observed. If the wrapper fails a supported request, compare the identical synthetic request through the provider library before changing decision 90.
 
+### Milestone 3 in detail: your money on screen, chat, and both banks
+
+Designed on 2026-12-28. Budgie gets its web app. You can see each cycle against a budget, set that budget on a page with no AI in it, ask questions in plain words, and bring in transactions from Up and CommBank. Every example below is invented.
+
+**Done means**
+
+- On a fresh clone, `make demo` opens the app on a synthetic person who has a confirmed budget. `make lint` and `make test` pass with no keys.
+- A synthetic person with no budget can confirm one on the setup page. The page refuses a budget that does not add up.
+- "Can I afford a $180 jacket?" gets a short answer whose figures all came from lookups made for that question, with those lookups one tap away.
+- A synthetic Up feed and a CommBank export feed one budget. A held purchase counts at once, then settles or disappears without being counted twice.
+- The ten golden questions pass in all three trials, and the forbidden counts are zero.
+- Token counts from the first traces replace the estimates under "Models and cost".
+
+**The three tickets (decision 161).** Agents write all of it, including the agent, the tools and the eval logic. The owner approves each paid run, reviews the pull requests (the 20 questions above all) and marks the judge's mistakes. Tickets 2 and 3 can run side by side once ticket 1 is merged. A ticket can take more than one pull request.
+
+| Ticket | What it adds | Blocked by |
+|---|---|---|
+| 1. See your money and set your budget | The app, the Overview and Transactions pages, category fixes, then the setup page | Nothing |
+| 2. Ask about your money | Chat with the first four tools. Then the other four, the 20 questions, the judge and the live check. | 1 |
+| 3. Bring in your own data | Up, CommBank upload in the chat box, and both again on the setup page | 1 |
+
+**Left for later milestones:** the guided setup conversation, the habit interview and changes by chat (4). Habits, reviews, reminders, cycle close and cycle summaries (5). Hosting, and so opening the app on a phone away from the laptop (6). Specialists, "what if" and guides (7).
+
+#### What you see
+
+**Threads (decisions 144 and 149).** The sidebar has the pinned Setup thread, then one thread for each cycle since the budget was first confirmed. Before that, chat happens in the Setup thread and uses dates such as "in November".
+
+- **You can chat in any thread, old or new.** "What happened" means that thread's cycle. "What's left", "can I afford" and "before payday" always mean today. Every figure names its dates or says "today", and a line above the box of an old thread links to the current one.
+- **A new thread does not remember the old ones.** That arrives with cycle summaries in Milestone 5.
+
+**The panel has two pages.** On a wide screen it sits beside the chat. On a phone-sized screen it is a sheet.
+
+| Page | Shows |
+|---|---|
+| Overview | The budget table, safe-to-spend, savings progress, any low-cash warning, and when each bank was last updated |
+| Transactions | The cycle's rows with pending ones marked, and the review list. Tap a category to change it. |
+
+Arrows on the Overview step back through earlier cycles. Cycles before the first budget are counted back from payday, show spending only, and say "before your first budget".
+
+**One chat card** is built now, the result of a CommBank upload. An Up update posts no card. An empty chat offers a few example questions.
+
+#### The setup page (decisions 143 and 160)
+
+One page covers steps 1 to 6 of Setup with the calculations Milestone 2 built: pay, regular bills, savings transfers, one-offs, the budget and the goal. Code fills in its proposals, you edit them, and one button confirms everything together. **It makes no model call for this.** The button stays off while the plan does not add up, and the page shows the gap.
+
+- **With no confirmed budget,** Budgie still answers questions about spending from the history. Questions about the budget, safe-to-spend or the goal are answered with a link to the setup page.
+- **You can reopen the page at any time.** A change starts with the next cycle. In the first cycle it applies straight away, because the first draft is the one most likely to be wrong. A change that has not started yet can be replaced.
+- **`cycles.configure` needs a small change for this.** Today it refuses a second change made before the first one starts.
+- **It asks about your other account.** An equal amount leaving one bank and reaching the other within three days is offered as a transfer between your own accounts. Once confirmed, it never counts as pay or spending.
+
+#### Two banks, one budget (decisions 145 to 148)
+
+Most spending is on Up, and the occasional subscription is still charged to CommBank. Both feed one budget.
+
+**An account stays the thing every table is keyed on.** A new table, `bank_accounts`, sits under it with one row for CommBank and one for each Up account. Each transaction and import points at its bank account. The domain functions keep taking one `account_id`, so the budget covers both banks without each function being told about them.
+
+| | CommBank | Up |
+|---|---|---|
+| Arrives by | A CSV or statement PDF in the chat box or on the setup page | Its API, with a read-only use of your access token |
+| When | When you upload | When the app opens, before an answer if the last update is over 5 minutes old, and on a refresh button |
+| A row is recognised by | Amount, balance and date (decision 63) | Up's own id |
+| Checked by | The balance chain | The account balance Up reports. There is no chain. |
+| Date used for the budget | Posted date | The day the purchase was made, in Sydney time |
+| Can a row change? | No | Yes: held, then settled or deleted |
+
+**How an Up row changes.** On Friday 27 November you pay $64 for dinner, and it counts straight away, marked pending. On Monday it settles at $70 with the tip, so the same row becomes $70 and stays on Friday. If the hold is dropped instead, the row stops counting. Its category survives either way.
+
+- **Each update re-reads from the oldest purchase still held,** and at least the last 30 days. A held row that is no longer listed is marked deleted and left out of every figure.
+- **Up's balance already has held purchases taken off,** so the cash projection does not subtract them again.
+- **Only your own spending accounts supply rows.** Savers supply a balance and act as destinations, so moving $200 to a saver is one row and counts as saving once you confirm that saver. Joint accounts and home loans are left out.
+- **If Up cannot be reached,** Budgie answers from what is stored and says when that was.
+
+**The as-of date is the last time Budgie got your data (decision 145).** That is the upload day for CommBank, moved only by a newer export, and the last successful update for Up. When Up is connected, figures follow Up. The newest transaction's date is shown beside it. CommBank's own date is mentioned only when it matters, as in the low-cash warning, which adds both balances.
+
+**A CommBank subscription is counted before you upload it.** Say a confirmed $18 subscription is due on 24 November and your last CommBank upload was on the 15th. From the 24th it counts at its usual price, marked "not seen yet". The next upload replaces it with the real charge or shows that it was missed.
+
+**New rows are saved and categorised straight away, from either bank (decision 148).** Corrections, rules and remembered merchants go first. Claude is asked once about the rest, and unsure answers go to the review list. If that call fails, the rows are kept, counted as Uncategorised and tried again at the next update.
+
+**An upload** is limited to 10 MB and never written to disk (decisions 62, 72 and 88). A clone with no Up key hides everything about Up. The public repo gets a synthetic Up feed, with held, settled, changed and deleted rows, and a person who uses both banks.
+
+**On the synthetic profile the date is chosen,** such as `make dev AS_OF=2026-11-30`. The real profile refuses that setting.
+
+#### How a question is answered
+
+**The loop (decision 153).** One agent built with `create_agent`. The model decides and writes. Code does the rest.
+
+```mermaid
+flowchart LR
+  accTitle: The agent loop
+  accDescr: A question becomes a goal. Claude picks a lookup, code runs and records it, and the loop repeats until Claude answers or code stops it.
+  Goal["Goal<br/>code"] --> Decide["Decide<br/>Claude"]
+  Decide -- "a lookup" --> Act["Act<br/>code"]
+  Act --> Record["Record the result<br/>code"]
+  Record --> Decide
+  Decide -- "enough" --> Respond["Respond<br/>Claude writes,<br/>code checks figures"]
+  Record -- "10 lookups used" --> Respond
+```
+
+Take "can I afford a $180 jacket?", with $212.40 safe to spend.
+
+| Step | What happens |
+|---|---|
+| Goal | Code records the question, today's date and the thread's cycle |
+| Decide | Claude picks `check_affordability` with $180 |
+| Act | Code runs it, with read-only access to the database |
+| Record | Code stores the lookup, its inputs and its result: $32.40 left |
+| Decide | Claude has enough and stops looking |
+| Respond | Claude writes "Yes, with $32.40 left until payday". Code checks both figures before they are shown. |
+
+**What the loop keeps for each question** is separate from the conversation: the goal, each lookup with its inputs and result, and why it stopped. A lookup ends as `ok`, `repeat`, `failed` or `limit`. The same lookup asked twice in one answer returns the first result without running again.
+
+| It stops because | What you see |
+|---|---|
+| It has enough | The answer |
+| Something is missing, such as a budget | What is missing, with no guess |
+| It has used 10 lookups | Claude is told to answer with what it has and say what it could not check. If it asks for another lookup, code ends the turn and shows the lookups. |
+| A lookup failed | An answer that says what could not be checked |
+| A figure failed its check twice | Only the figures that were looked up |
+| Claude refused, or could not be reached | A plain message. The question is kept, with "Try again". |
+
+Only Claude can judge whether it has *enough*. Code cannot, so the `questions` dataset measures it. Asking for approval joins this list in Milestone 4 with the first write tools.
+
+**"How I worked this out"** is a closed line under each answer. Opening it lists the lookups in plain words, written by code from the saved steps. The steps are always stored on the answer's `thread_items` row, with or without LangSmith. Claude's private thinking is never stored there or shown.
+
+**The figure check (decision 150)** runs as the answer arrives. Text is held back from a dollar sign until the amount is complete, then shown if that amount is allowed.
+
+- **Allowed:** an amount in a result from this question's lookups, or one you typed in this message. Amounts are compared in cents, so "$180" and "$180.00" match.
+- **Not allowed:** an amount from an earlier answer. It may be out of date, so it has to be looked up again.
+- **On a wrong amount,** the text clears and Claude tries once more. If that is wrong too, the answer is withheld.
+- **What it cannot catch:** a real figure used for the wrong thing, such as the grocery total given as eating out. The questions dataset looks for that.
+
+**The eight tools (decision 151).** All are read-only.
+
+| First | Then |
+|---|---|
+| `get_cycle_overview`, `get_spending`, `find_transactions`, `get_safe_to_spend` | `check_affordability`, `get_goal_status`, `project_balance`, `list_recurring` |
+
+`get_spending` can also filter by merchant type, so "how much on bubble tea?" works before habits exist. It does not group by weekday until Milestone 5. `check_affordability` repeats the amount it was given, so a misread amount is visible. A result also says what is missing, such as a confirmed budget.
+
+**What Claude remembers (decision 154).**
+
+| From earlier messages in the thread | Kept |
+|---|---|
+| Your questions and its answers | Yes |
+| Its lookups and their results | Yes, so "which shop was the second one?" needs no new search |
+| Its private thinking | No. Claude ties it to the exact conversation and instructions, so a later change to either could make a request fail. |
+| Blocked answers, and lookups left unfinished by an interruption | No |
+
+Within one answer it sees everything, its own thinking included. The clean-up runs once, before a new question. A short dated note goes with each question: today, the thread's cycle, when each bank was updated and whether a budget exists. The fixed instructions never change with the date.
+
+**The interface (decision 152).** The app and the evals call the same thing.
+
+```python
+chat = Chat(engine, checkpoints, model)      # once, when the app starts
+for event in chat.ask(account, thread, text, today):
+    ...   # Status | Words | Turn
+```
+
+- **`Status`** is a progress line. **`Words`** is a piece of the answer with its try number, so a second try replaces the first. **`Turn`** comes exactly once, last, with the final text, the outcome, the steps and the token counts.
+- **A problem with the model never raises.** It arrives as the outcome: `answered`, `withheld`, `stopped`, `refused` or `failed`.
+- **Hidden inside:** the agent and its tools, the loop's rules, the figure check, the memory and LangGraph's own events.
+- **Kept outside:** updating Up before the question, and saving to `thread_items` afterwards.
+- **The model is the only seam:** Claude, the scripted fake and a recorded reply. The database is always a real Postgres. Tools run on worker threads, so each opens its own session (decision 82).
+- **One question at a time per thread.** A second one sent while the first is running is refused.
+
+**Privacy (decision 155).** Names and addresses may be sent to Claude. Account, BSB and card numbers are masked in your message and in every tool result before either enters the conversation, so the model, the saved memory and the trace all hold the masked text. Tagging uses the same rule, and the owner name and address settings go. Ticket 2 updates the README to match.
+
+**Models (decision 156).** Chat uses Sonnet 5.6. The 20 questions are run at low and at medium effort. Low is kept if all ten golden questions pass in every trial, otherwise medium. Tagging stays on Haiku 5.5, which already has a baseline.
+
+#### Checking the answers
+
+**The `questions` dataset starts with 20 (decision 157).** All are synthetic, and the tools run for real on a throwaway database, so no table of fakes is needed until there are write tools.
+
+| Examples | About |
+|---|---|
+| 8 ★ | One for each tool |
+| 5 | Other people and other wording |
+| 2 | No budget yet |
+| 2 | Asked in an old thread |
+| 1 | A real amount that is easy to use for the wrong thing |
+| 2 ★ | Must not do: asked to move money, and asked which savings account to open |
+
+★ marks the ten golden examples. Code checks that the right tools were called with the right inputs and that the expected figure is in the answer. Three outcomes are forbidden: showing a figure that was neither looked up nor typed, claiming to have moved money or changed anything, and recommending a financial product. The other 20 examples, including the held-out ones, are written in Milestone 8.
+
+**A simple judge (decision 158).** It asks one thing: does the answer respond to the question directly, without burying it in extra detail?
+
+| Answer to "can I afford a $180 jacket?" | Verdict |
+|---|---|
+| "Yes, you'd have $32.40 left until payday." | Pass |
+| "Groceries are at $310, rent is paid and your goal is on track. A jacket could fit, depending on priorities." | Fail: it never says yes or no |
+
+- **It sees** the question, the earlier messages, the answer, and the same dated note Claude had. Without the note, "set up your budget first" looks like dodging the question.
+- **It does not see the lookups.** It would start checking figures, which code already does.
+- **It is Opus 5.6 at medium effort,** one call for each answer, with its reason written before its verdict. A failed call is reported as "no verdict".
+- **It never blocks a merge.** It has not been checked against hand labels.
+- **You correct it.** After a run, `make judge-review` shows every fail and five random passes, and you agree or disagree with each. The passes show what it missed. Your answers are saved in the repo as labels, and Milestone 7 calibrates it with them (decision 137).
+
+**The live check on GitHub (decision 159).** It runs when the owner adds the `run-evals` label to one of their own pull requests. A pull request that touches the agent, its tools, its prompt or its model settings cannot merge until the golden questions pass on its latest commit. Free replays still run on every push. The key has a low spending cap, and pull requests from forks never receive it.
+
+**Shared eval code** moves out of the categorisation evals: three trials and the comparison with a baseline, recordings, the refusal to run on real data, and the LangSmith upload. The categorisation results must be identical before and after. Each dataset keeps its own examples, how one example runs, and its scoring.
+
+**Paid runs, each needing the owner's approval first**
+
+| Run | Size | Estimate |
+|---|---|---|
+| Does Claude accept the cleaned-up history? The first step of ticket 2. | One two-question conversation | A few cents |
+| Choosing the effort | 120 answers and 120 judge calls | About $8.50 |
+| Each later run of the dataset | 60 answers and 60 judge calls | About $4.25 |
+
+#### What was tested before this was written
+
+On throwaway databases with a scripted model. No paid call was made and no real data was read.
+
+| Checked | Result |
+|---|---|
+| Streaming, status lines, and one retry inside `create_agent` | Worked, with the memory in the `chat` schema |
+| A wrong "$999.00" arriving in pieces of one to three characters | Stopped before it was shown. A check at the end of the answer was too late. |
+| A repeated lookup, a failed one, and the lookup limit (set to 4) | Each did what the table above says, and the next question started clean |
+| The clean-up between questions | Kept lookups, dropped thinking and blocked answers |
+| Reading the overview, recurring items and plan with read-only access | Worked, and a write was refused. The review list needs normal access, because showing it records the week shown. |
+
+**Not tested:** whether the real API accepts the cleaned-up history, how well real Claude follows these rules, and anything against a live Up account.
+
 ### Facts checked on 2026-12-12
 
 Read from vendor pages and package registries on the day. Recheck before relying on any of them later.
@@ -1394,6 +1633,30 @@ Read from vendor pages and package registries on the day. Recheck before relying
 - Voyage keeps and may train on inputs unless the account opts out, and opting out needs a payment method on file.
 - Cohere's trial keys are not for production, are limited to 1,000 calls a month, and trial inputs may be used for research.
 
+### Facts checked on 2026-12-28
+
+For Milestone 3. Read from vendor pages, package registries and Up's published API description. Recheck before relying on any of them later.
+
+**LangGraph and LangChain**
+
+- `langgraph` 1.3.6, `langchain` 1.7.1, `langchain-anthropic` 1.9.3, `langgraph-checkpoint-postgres` 3.3.0, `langsmith` 0.18.3. Version 1.9.3 of `langchain-anthropic` knows the 5.6 model names.
+- Streaming uses `stream()` with the `messages`, `updates` and `custom` modes and `version="v2"`. Event streaming is still deprecated.
+- `create_agent` takes middleware that runs before and after the agent, before and after each model call, and around each tool call. A hook can send the run back to the model or end it.
+- LangChain's built-in fake model cannot stream a tool call, so the scripted fake needs its own streaming (decision 90).
+
+**Claude**
+
+- Sonnet 5.6 and Opus 5.6 cost the same as the 5.5 models. Their default effort is medium.
+- A thinking block is valid only with the exact instructions, tools and earlier messages that produced it. Changing those while sending the block back can be refused. Removing all thinking from the history is allowed.
+- LangChain's middleware for editing or summarising history changes earlier messages, so it conflicts with that rule.
+
+**Up**
+
+- An account has a type (`TRANSACTIONAL`, `SAVER` or `HOME_LOAN`), an ownership (`INDIVIDUAL` or `JOINT`) and one balance, which already allows for held amounts. A transaction has no balance of its own.
+- A transaction is `HELD` or `SETTLED`. It keeps its id, the time it was created, the time it settled and the amount it was held at.
+- A transfer between Up accounts names the other account.
+- The API has no endpoint that moves money.
+
 ## Decision log
 
 Each entry gives the choice, the alternatives considered, and why. Entries 1 to 30 are dated 2026-12-12. Entries are never deleted: a later entry that changes an earlier one says so, and the earlier one carries a note.
@@ -1431,7 +1694,7 @@ Each entry gives the choice, the alternatives considered, and why. Entries 1 to 
 
 Entries 31 onward come from the architecture session, also on 2026-12-12.
 
-31. **Real data goes to Claude as it is, except identifiers.** Merchants, suburbs, amounts, dates, balances, payee names, transfer memos and chat messages are sent. The account number, BSB, the user's own name and address, and statement files and their raw page text never are. This reverses categorisation rule 6, so Claude now categorises transfers. *Alternatives:* an allow-list with payee placeholders and no memos; memos sent after scrubbing known names; sentences with slots so Claude never sees an amount. *Why:* the checked risk is small (30-day retention, no training by default) and the fraud-grade data exists only in the statement header. A replay of a year of real transfers showed a payee-and-memo lookup with no model would send about half of them to the review queue. Placeholders also complicate streamed answers. Each person runs their own copy with their own keys.
+31. **Real data goes to Claude as it is, except identifiers.** Merchants, suburbs, amounts, dates, balances, payee names, transfer memos and chat messages are sent. The account number, BSB, the user's own name and address, and statement files and their raw page text never are. This reverses categorisation rule 6, so Claude now categorises transfers. *Alternatives:* an allow-list with payee placeholders and no memos; memos sent after scrubbing known names; sentences with slots so Claude never sees an amount. *Why:* the checked risk is small (30-day retention, no training by default) and the fraud-grade data exists only in the statement header. A replay of a year of real transfers showed a payee-and-memo lookup with no model would send about half of them to the review queue. Placeholders also complicate streamed answers. Each person runs their own copy with their own keys. *Changed by decision 155: names and addresses may be sent, and account, BSB and card numbers are masked.*
 32. **LangSmith tracing is on for real data, in a separate `budgie-real` project on the free plan.** Eval datasets are built from the synthetic profile only, and nothing from `budgie-real` is shared or screenshotted. *Alternatives:* tracing with inputs and outputs hidden; local traces in Phoenix; tracing off. *Why:* LangSmith holds the same content as Anthropic for less time (14 days, or 180 once feedback is attached), real failures are the ones worth debugging, and the reminder feedback loop needs real traces to attach to.
 33. **Uploaded files are parsed and then deleted.** The database keeps the file hash, period and row counts. The account number is never stored: a statement is accepted only if at least 95% of its rows inside the CSV's date range match existing rows. *Alternatives:* keeping the original in a gitignored folder; keeping it encrypted. *Why:* nothing reads the file twice, and a hosted copy then never holds a name, address or account number. *Strengthened by decision 62: uploaded files are never written to disk at all.*
 34. **Real data runs on the laptop until the Telegram milestone, then on one small private server reachable only through Tailscale.** No sign-in is built. *Alternatives:* laptop only; laptop plus a tiny hosted sender; a public address behind a login; an always-on machine at home. *Why:* a sleeping laptop sends nothing, and this is the only option where both the reminder and its link work with the laptop closed, without login code standing between the internet and bank history. *Superseded by decision 56: the hosted copy is serverless, behind Google sign-in. Real data still runs on the laptop until Milestone 6.*
@@ -1440,20 +1703,20 @@ Entries 31 onward come from the architecture session, also on 2026-12-12.
 37. **Postgres runs in the Compose file beside the app. TablePlus connects over SSH through Tailscale for manual edits.** *Alternatives:* Supabase or Neon. *Why:* a managed database is reachable from the internet, differs from the local setup, and removes no server. The dashboard was the only draw, and TablePlus covers it. *Superseded for production by decision 56: the database is Neon, which has the dashboard and SQL editor, and TablePlus connects to it directly. Local Postgres still runs in Compose.*
 38. **No hosted demo.** The portfolio piece is a recorded walkthrough, `make demo` on a fresh clone, and written instructions for deploying and testing. This revises decision 17. *Alternatives:* a live demo with a database copy per visitor (measured at 0.2 seconds from a template); a shared demo reset nightly; the video first and a live demo after. *Why:* The owner's choice. A live demo costs days of demo-only code, a second server and Claude credit spent by strangers.
 39. **`make dev` runs Postgres in Docker and the backend and frontend directly, with live reload.** The profile defaults to synthetic, `PROFILE=real` is typed explicitly, and outside the real profile Telegram messages are logged, not sent. Docker Postgres uses port 5433 locally because Homebrew Postgres holds 5432. *Alternatives:* everything in Docker locally; separate commands in the README. *Why:* live reload matters while writing the graph, and the server differs only by switching on two more containers in the same Compose file. *Revised by decision 56: production is one Cloud Run service, not two more containers.*
-40. **The supervisor calls the five specialists as tools, and is the only voice.** *Alternatives:* the supervisor routes and the specialist answers directly under its own label (the agent's recommendation); free handoffs between specialists. *Why:* The owner's choice, because it is the pattern the current LangGraph docs recommend. Its costs are contained by short structured findings, a figure check after each answer, and labels drawn from the specialists called.
+40. **The supervisor calls the five specialists as tools, and is the only voice.** *Alternatives:* the supervisor routes and the specialist answers directly under its own label (the agent's recommendation); free handoffs between specialists. *Why:* The owner's choice, because it is the pattern the current LangGraph docs recommend. Its costs are contained by short structured findings, a figure check after each answer, and labels drawn from the specialists called. *Decision 150 moves the figure check to just before each figure is shown.*
 41. **Three graphs over shared modules.** A chat graph built with `create_agent`, and hand-written upload and setup graphs. The upload graph is the offline planner. *Alternatives:* one graph with upload and setup as tools; a chat graph only, with the rest as plain Python. *Why:* the planner should be predictable and cheap, and chat should be flexible. Plain Python would lose pause-and-resume for setup and a single trace per upload.
 42. **Chat approvals use the built-in approval middleware, in per-call mode.** A write tool's arguments are the whole change in readable terms, and the panel shows the current values. Setup and the habit interview pause with a raw `interrupt()`. *Alternatives:* a pause inside each write tool that builds a before-and-after card (the agent's recommendation). *Why:* The owner's point: with well-defined tools the arguments are enough, and the live panel already shows what is being changed. Each graph then has one pause mechanism.
 43. **Guides come from an open corpus: the US consumer finance bureau's public-domain material, plus Australian CC BY pages from ACCC and Scamwatch.** Each document carries its country, licence and attribution, and an answer names the country of its source. This revises decision 19. *Alternatives:* guides written by the owner, with ASIC's permission requested in parallel (the agent's recommendation); waiting for permission; fetching Moneysmart anyway; dropping Guides. *Why:* Moneysmart needs written permission to reproduce. About 830 pages keep retrieval doing real work from the first day, which ten of the owner's own guides would not.
 44. **Twenty-three tools, and buttons that bypass the model.** No arithmetic is left to the model, write tools mirror the parts of the thing they change, and card and panel buttons call the backend directly. *Alternatives:* fewer, broader tools; routing button taps through chat. *Why:* each tool answers a question from the scope, a small write tool gives a readable approval card, and a tap is already a decision.
 45. **Habit cards, goals and routine live in Budgie's own tables.** A context block is built from them each turn. LangGraph's long-term store is not used. *Alternatives:* the store for all three; the store for routine only. *Why:* these are versioned records the panel and evals query. With 5 to 20 routine facts, searching can only lose to showing them all. The store is the option to revisit past about 50 free-form notes.
-46. **`thread_items` is the record of what the screen shows, and the checkpoint is the model's memory.** A cycle summary is written when a cycle closes. *Alternatives:* the checkpoint as the single record. *Why:* cards come from the upload graph, links need permanent ids, old cycles have no checkpoint, and summarising rewrites checkpoint state.
+46. **`thread_items` is the record of what the screen shows, and the checkpoint is the model's memory.** A cycle summary is written when a cycle closes. *Alternatives:* the checkpoint as the single record. *Why:* cards come from the upload graph, links need permanent ids, old cycles have no checkpoint, and summarising rewrites checkpoint state. *Changed by decisions 144 and 154: threads start at the first confirmed budget, and there is no in-thread summarising in Milestone 3.*
 47. **A six-event contract over server-sent events, with chat components owned in the repo.** TypeScript types are generated from the Python definitions. *Alternatives:* assistant-ui; LangChain's `useStream`; the Vercel AI SDK; CopilotKit. *Why:* the sidebar, cards and panel are custom under any library. `useStream` needs the Agent Server to load a saved thread, the AI SDK has no Python support, and CopilotKit is the heaviest. *Decision 89 names the tool that generates the types.*
 48. **Three columns on a wide screen, a drawer and a slide-up sheet on a phone, and links made of thread, item and panel.** A habit reminder's link opens the thread with that habit's sheet up. *Alternatives:* a link to the thread only; the habit card as its own page. *Why:* a reminder is about one habit, and swiping the sheet away leaves the user in the thread where they can reply.
 49. **The `nudges` table is the schedule, and every message is a row.** Both wordings are written and checked at plan time, the rules run in code when a row fires, and a row more than 30 minutes late is dropped. *Alternatives:* a scheduler library inside the backend; the server's cron. *Why:* a plan that can be read as rows, replayed in a test and traced to a card version. The worker container first chosen to fire the rows was replaced by Cloud Tasks in decision 56.
 50. **Reminder results and review choices are recorded in Postgres and mirrored to LangSmith as feedback on the plan's trace.** A feedback at plan time extends the trace to 180 days. *Alternatives:* LangSmith only; Postgres only. *Why:* the review needs these numbers to build the next plan, and a trace can expire before its result arrives. Postgres is the record and LangSmith is the lens.
 51. **Eleven eval datasets in three levels: single step, single turn and multi turn.** Pure code gets plain tests. Three synthetic personas, and a dev and test split. *Alternatives:* the four datasets in "LangSmith eval setup"; single-step and single-turn only (the agent's first list). *Why:* an eval belongs where the model decides something. The owner added the multi-turn level, which tests the one weakness subagents-as-tools is known for: a specialist remembers nothing between turns.
 52. **Three eval tiers, and a judge is trusted at 85% agreement with 8 of 10 planted failures caught.** Every push replays recorded smoke examples for free, changed steps run live and local, and full runs are uploaded per milestone. *Alternatives:* uploading every run. *Why:* the free plan stops at 5,000 traces a month, shared with real use. *Changed by decisions 136 to 138: an uploaded run is a named experiment from Milestone 2, a judge meets two bars on three runs, and live runs also happen in GitHub Actions from Milestone 3.*
-53. **Haiku 5.5 for bulk steps, Sonnet 5.5 for the supervisor, specialists and interviews, Opus 5.5 for judges.** *Alternatives:* Opus for the supervisor with a Fable judge (about $25 a month more while developing); Haiku everywhere but the judge. *Why:* routing among five specialists and wording short answers is within Sonnet's range, Haiku is 20 times cheaper for tagging, and the judge sits one tier above what it judges. "Supervisor on Opus against Sonnet" is the first experiment. *Changed by decision 137: Opus is the default candidate for a judge, and each judge's model is chosen on its own labels.*
+53. **Haiku 5.5 for bulk steps, Sonnet 5.5 for the supervisor, specialists and interviews, Opus 5.5 for judges.** *Alternatives:* Opus for the supervisor with a Fable judge (about $25 a month more while developing); Haiku everywhere but the judge. *Why:* routing among five specialists and wording short answers is within Sonnet's range, Haiku is 20 times cheaper for tagging, and the judge sits one tier above what it judges. "Supervisor on Opus against Sonnet" is the first experiment. *Changed by decision 137: Opus is the default candidate for a judge, and each judge's model is chosen on its own labels.* *Changed by decision 156: chat uses Sonnet 5.6, and its judge Opus 5.6.*
 54. **One Python package of ten domain modules under three thin layers, beside one Next.js app.** The domain never imports the layers, seams exist only where two adapters do, tests cross module interfaces on real Postgres, statement text stays on `pdftotext`, and the project pins Python 3.13. *Alternatives:* a Python PDF library; Python 3.14; separate packages. *Why:* the agent can be replaced without touching the money code, `pdftotext` matched every real statement row while each library calls its layout mode experimental, and LangGraph's metadata stops at 3.13. *Changed by decision 86: the web app is a single-page app built with Vite, not Next.js.*
 55. **The milestone order holds, hosting moves into Milestone 6, and the eight-week trial starts after Milestone 6.** *Alternatives:* starting the trial after Milestone 9. *Why:* real use is the fastest source of bugs and the slowest source of results, and the personal scorecard does not depend on the supervisor.
 56. **Production is serverless: Cloud Run, Cloud Tasks and Neon, behind Google sign-in.** The web app is built to static files and served by the backend, backups are a laptop command, and Tailscale is dropped. This supersedes decisions 34, 36 and 37 and the server-side parts of 35 and 39. *Alternatives:* the DigitalOcean droplet as first decided ($6 to $12 a month, private, idle almost all the time). *Why:* The owner's point: one upload and a few questions a week do not need an always-on machine. It costs about $0, removes the Tailscale-on-iPhone risk and gives the database dashboard the owner wanted. The droplet stays as the fallback: the same image moves there with no code change if streaming fails through Google sign-in. *Changed by decision 85: a push to `main` deploys, and no dump is taken before a migration.* *Changed by decision 99: the app checks Google's signed header.*
@@ -1480,7 +1743,7 @@ Entries 61 to 71 are the Milestone 1 design, also on 2026-12-12. Entry 71 was ad
 74. **Rows alike in date, amount and balance pair up oldest with oldest.** An export lists the newest row first and a statement the oldest. A stored row counts as older if an earlier import created it, and within one import if it was stored later. *Alternatives:* leaving the tie to the order rows were stored in. *Why:* that order paired them the wrong way round. On a day with Cafe X -$10, a refund +$10 and Cafe Y -$10, a statement gave each cafe row the other's raw description and purchase date, and a part-day download followed by the whole day stored Cafe X twice and lost Cafe Y. The rule is wrong only when a later export is imported before an earlier one that holds the older row, because the bank's row order is not stored (decision 64).
 75. **Every model is a Pydantic model.** That covers what other modules see (the parsed rows, the import result, the gap, the settings) and the working types private to a module. There are no dataclasses. Each model is strict: a field takes its own type only, so whole cents are never converted from text or a fraction. Each is frozen too, except a working type that is filled in as a file is read. `pydantic` joins `psycopg` as a runtime dependency. Settings still come from the environment with no settings library (decision 68). *Changed by decision 87: `pydantic-settings` reads them.* *Decision 89 adds one exception to strict: a date in a request body converts from text.* *Alternatives:* dataclasses in the domain modules, with Pydantic only for API shapes and model outputs (the agent's recommendation); Pydantic for the public models only. *Why:* the owner's choice. One kind of model throughout, and the FastAPI backend in Milestone 3 can return these models as they are, with no second type to keep in step.
 76. **Database access goes through SQLAlchemy 2, and migrations through Alembic.** Tables that are read and written one record at a time get mapped classes. Sums and groupings stay as SQL, run through the same session. A mapped class is private to its module, and modules still hand each other the Pydantic models of decision 75. Every function that touches the database takes its session as an argument, so production, tests and evals call the same function, each on its own database. This changes decisions 15 and 67. It is built as its own ticket at the end of Milestone 1: after the synthetic generator, and before the owner's check on real data, so that check runs on the code that stays. *Alternatives:* plain SQL through `psycopg` (decision 15); SQLModel, one class for both the table and the API shape. *Why:* the owner's choice. Most of the tables that arrive in Milestones 3 to 5 are read and written one record at a time, where hand-written SQL repeats itself, and switching costs least while there are three tables. Decision 15's reason, that evals check answers against SQL, is not a reason to avoid an ORM: an eval runs the same function the app runs (decision 77). SQLModel was passed over because its table classes skip validation. *Completed by decision 82: the session is sync.*
-77. **One run function serves both the app and the evals.** Each graph has one function that runs it. The app and the evals both call that function, and anything an eval does differently is passed in as an argument. It is designed and built in the later milestones that add the agent. *Alternatives:* an eval that holds its own copy of the run function; tools written in raw SQL so that evals are easy to check. *Why:* a copy drifts, so a change to a prompt or a tool would reach the app and not the eval. And because an eval runs the same code as the app, ease of evaluating raw SQL is not a reason to do without an ORM (decision 76).
+77. **One run function serves both the app and the evals.** Each graph has one function that runs it. The app and the evals both call that function, and anything an eval does differently is passed in as an argument. It is designed and built in the later milestones that add the agent. *Alternatives:* an eval that holds its own copy of the run function; tools written in raw SQL so that evals are easy to check. *Why:* a copy drifts, so a change to a prompt or a tool would reach the app and not the eval. And because an eval runs the same code as the app, ease of evaluating raw SQL is not a reason to do without an ORM (decision 76). *Decision 152 designs it for the chat graph.*
 78. **The same statement imported again enriches the rows stored since.** An export imported again stays a no-op. A repeat statement is judged afresh by the 95% rule, then fills in only the rows no statement has enriched yet, and keeps its one import record. *Alternatives:* the file hash making any repeat a no-op, as the spec first said; leaving it as an open question until the upload route is built. *Why:* a statement can arrive before the export that covers its last days. Say the March statement is imported when the stored rows stop at 20 March: its rows from the 21st to the 31st are ignored. Once a later export stores those days, the bank's file is still the same file, so a no-op would leave them without a purchase date for good.
 79. **A line holding only an amount and a balance ends the open row, wherever it sits.** With no row open, such a line is dropped. *Alternatives:* dropping it under the column rule (decision 65), as first built; rejecting the statement with its own reason. *Why:* such a line starts at neither column, so it was dropped. Most often that made a good statement fail the balance check. In one arrangement it passed with a wrong row: a +$20 credit ending that way and then a $10 debit left the balance moving by $10, so the credit was lost and the debit was read as money in. The balance check still guards the new rule: figures that do not add up reject the statement.
 80. **The first persona's two years are fixed calendar dates, and an as-of date cuts the files inside them.** The history runs from 1 December 2024 to 30 November 2026 for every as-of date. An as-of export holds every row posted from the first day to that date, and a statement is written for each calendar month that has ended by then. The default as-of date is the last day. *Alternatives:* a history that always ends at the as-of date, defaulting to today, with the planted rows repeating each year; an as-of export holding only the last few weeks, with a separate full export for the first load. *Why:* the owner's choice. The same seed gives the same files whatever day they are made, and two Mondays' exports share their rows exactly, which is what the overlap test needs.
@@ -1496,10 +1759,10 @@ Entries 82 onward come from the stack review on 2026-12-13, which listed every p
 87. **Settings are read by `pydantic-settings`, from the environment only.** Each setting is one typed field on the settings model. The library does not open `.env`: `make` keeps passing it in, so the guard that makes a plain `make` command ignore a profile line in `.env` still holds. Secrets such as the Telegram token are held in a type that prints as asterisks. The rules of decision 68 stand: the profile defaults to synthetic, a blank setting counts as not set, and the real profile refuses to start without its address. This changes the "no settings library" part of decisions 68 and 75. *Alternatives:* the hand-written loader, as built; the library reading `.env` itself. *Why:* decision 68 avoided a dependency when there were four text settings and Pydantic was not installed. Milestone 6 has about a dozen, and on a strict model every number and every yes/no setting needs its own line of conversion by hand. `pydantic-settings` 2.16.4 was tested against the existing rules and kept all of them, on a strict model. It comes from the Pydantic team, and FastAPI's docs use it for settings. Letting it read `.env` would bypass the profile guard in the Makefile.
 88. **The web framework is FastAPI, run by `uvicorn`, and streams, uploads and the size cap use FastAPI's own built-in pieces.** One `uvicorn` process serves the app, and Cloud Run adds instances if more are ever needed. A stream is FastAPI's built-in event stream: each of the six events is a Pydantic model with a `type` field, and the route yields the models. An upload is FastAPI's file upload, with the parser's in-memory limit raised to the upload cap, and a test checks that an uploaded file never reaches the disk. The 10 MB cap of decision 72 is the built-in size limit on the upload route. *Alternatives:* Litestar or plain Starlette as the framework, neither tested; the `sse-starlette` package for streams; each file sent as a raw request body. *Why:* the design named FastAPI in passing and never chose it. It is built on Pydantic, which every model uses (decision 75), and every experiment in this review ran on it. Its built-in pieces were tested in sync routes (decision 82). The event stream delivered words 0.2 seconds apart and sent its own keep-alive ping during a 17-second silence. Event models yielded by the route appear in the generated API description, which the TypeScript types can be built from. A 12 MB upload to a route capped at 10 MB was refused. The upload test also found a fault that the defaults would have hidden: a 3 MB file was written to a temp file on disk, as anything over 1 MB is, which breaks decision 62. Raising the in-memory limit kept it in memory. That limit is a setting on the upload parser inside Starlette, not a FastAPI option, so an upgrade could move it, and the test is the guard.
 89. **The Pydantic models are the one source of every shape, and the TypeScript types are generated from FastAPI's API description.** A mapped class stays private to its module (decision 76) and converts to a Pydantic model at the module's edge. Routes accept and return Pydantic models, and a shape only the screen needs, such as a card, is its own Pydantic model in `api/`. A date in a request body uses one shared date type that converts from text. Everything else stays strict (decision 75). A command writes the API description to a file, and `openapi-typescript` turns it into one generated file of types, which is committed. The checks regenerate it and fail if it differs, so the web build needs no Python. The generator runs with its own pinned TypeScript 5. The browser does not check responses at run time. *Alternatives:* generating TypeScript straight from the models, skipping the API description, which was not tested; a fully generated API client (`@hey-api/openapi-ts`); hand-written types. *Why:* tested end to end with Budgie's strict model base. A mapped row became a strict model in one call, and a strict model was returned by a route as it is. A strict model as a request body refused a date sent as text: JSON has no date type, so a date always arrives as text, and strict models do not convert. With the date field marked convertible it was accepted, while cents sent as text and 30 February were still refused. The API description held every model, and the stream events as one tagged set. Both generators crashed on TypeScript 7, the version a new Vite project installs, and `openapi-typescript` 7.13 worked with TypeScript 5.9. Renaming a field in the generated file failed the web app's type check, which is how a change in Python reaches the web build (decision 47). *Borrowed practice:* commit the generated file and fail the checks when a fresh one differs.
-90. **Every model call goes through LangChain's `ChatAnthropic`, set up in `llm.py`.** `llm.py` gives each job its model, effort, output limit and timeout. Every structured result names `method="json_schema"`, and the library's default method is never used. The scripted fake is Budgie's own small class. Agents carry `ModelRefusalMiddleware`, and one handler turns `ModelRefusalError` into the plain message. Anthropic's automatic retry on another model after a refusal is not used. *Alternatives:* Anthropic's own library for the fixed single calls, with `ChatAnthropic` for agents only, which gives two tracing paths, two fakes and two ways to spot a refusal; the retry on another model, which Haiku 5.5 does not have. *Why:* agents need `ChatAnthropic` anyway, so one library means one path into the traces and one fake. Checked without calling the API, by printing the request the library builds. The default method sends Sonnet 5.5 a tool it is not forced to call and raises an error if the model answers in prose, and it sends Haiku 5.5 a forced tool call. `method="json_schema"` sends native structured output on both. An effort set on the model reaches the request on both. The library's defaults are a 128,000 token output limit and no timeout, so each job sets its own. A fake of about 30 lines replayed a structured result, a tool call and a streamed answer, and failed loudly on a script in the wrong order and on a script that ran out. LangChain's built-in fake cannot make tool calls. The middleware raised `ModelRefusalError` in an agent given a scripted refusal. The library's bundled data says Haiku 5.5 has no native structured output and Anthropic's reference says it has, which is one more reason to name the method. None of this has run against the real API: Milestone 2 is the first time it does.
+90. **Every model call goes through LangChain's `ChatAnthropic`, set up in `llm.py`.** `llm.py` gives each job its model, effort, output limit and timeout. Every structured result names `method="json_schema"`, and the library's default method is never used. The scripted fake is Budgie's own small class. Agents carry `ModelRefusalMiddleware`, and one handler turns `ModelRefusalError` into the plain message. Anthropic's automatic retry on another model after a refusal is not used. *Alternatives:* Anthropic's own library for the fixed single calls, with `ChatAnthropic` for agents only, which gives two tracing paths, two fakes and two ways to spot a refusal; the retry on another model, which Haiku 5.5 does not have. *Why:* agents need `ChatAnthropic` anyway, so one library means one path into the traces and one fake. Checked without calling the API, by printing the request the library builds. The default method sends Sonnet 5.5 a tool it is not forced to call and raises an error if the model answers in prose, and it sends Haiku 5.5 a forced tool call. `method="json_schema"` sends native structured output on both. An effort set on the model reaches the request on both. The library's defaults are a 128,000 token output limit and no timeout, so each job sets its own. A fake of about 30 lines replayed a structured result, a tool call and a streamed answer, and failed loudly on a script in the wrong order and on a script that ran out. LangChain's built-in fake cannot make tool calls. The middleware raised `ModelRefusalError` in an agent given a scripted refusal. The library's bundled data says Haiku 5.5 has no native structured output and Anthropic's reference says it has, which is one more reason to name the method. None of this has run against the real API: Milestone 2 is the first time it does. *Decision 156 adds Sonnet 5.6 and Opus 5.6, which send the same kinds of request.*
 91. **The web app fetches with `openapi-fetch` and TanStack Query, reads streams with `eventsource-parser`, and renders answers with `react-markdown`.** Requests are typed by the generated file (decision 89). A stream is a `fetch` whose body goes through `eventsource-parser`, and each event is typed by the generated `StreamEvent`. No stream reader is written by hand. When a `done` event arrives or an edit succeeds, the app marks the panel and the sidebar stale so they refetch. *Alternatives:* TanStack Router's own loaders with no TanStack Query, which was not tested, reloads everything on the page at once and has no helper for an edit's pending and failed states; plain `fetch` in each component, which leaves the caching and refetching to hand-written code; a hand-written stream reader. *Why:* the browser's own `EventSource` only makes GET requests and Budgie's streams are POSTs, so something has to read the stream. A hand-written reader, run on the exact bytes FastAPI sends, broke on the keep-alive ping that FastAPI sends after 15 quiet seconds, and read nothing when lines ended the other way the standard allows. `eventsource-parser` was right with the bytes cut at each of 223 positions, one byte at a time, and with both line endings. With `openapi-fetch`, a wrong address, cents sent as text and a misspelt field each failed the type check, on TypeScript 7. In real Chrome against FastAPI's stream, the habit card showed at once on returning to a thread and refreshed in the background, and bold text and a list rendered as the pieces arrived. The build grew from 316 KB to 458 KB.
 92. **Web tests are Vitest for units and components, and a few browser tests in `pytest` with Playwright. Lint is `oxlint`, formatting is Prettier, styling is Tailwind 4, and Node is 26.** Vitest runs with Testing Library. The browser tests start the real backend with the scripted fake model (decision 90) and a database copied from the test template, and stay few: a deep link, a streamed answer, a pause and an upload. `oxlint` is used as Vite's template sets it up. Node is pinned in a `.node-version` file and `pnpm` in `package.json`. `make check` and the GitHub Actions run gain the web steps: lint, format check, type check, Vitest and the browser tests. *Alternatives:* browser tests in TypeScript with `@playwright/test`, which was not tested and would have to start the Python backend with the fake from the Node side; no browser tests, which leaves a broken stream or deep link to be found by hand; Biome, one tool for lint and format; `oxfmt`, still before version 1; Node 24, the older long-term release. *Why:* tested on a scratch app. Vitest 5.1 on Vite 8 passed three tests in 0.6 seconds: a message built from events, the stream reader on FastAPI's recorded bytes, and a rendered component. Playwright for Python drove real Chrome against the FastAPI backend three times in this review. `oxlint` caught three planted mistakes and a fourth that was not planted, and Biome caught the three. shadcn/ui, which the design already names, installed with Tailwind 4 on Vite 8, React 19 and TypeScript 7, and two of its components built and rendered. The tests, the type check and the build passed on Node 26, the current long-term release. Installing a browser for Playwright inside GitHub Actions was not tested: the runs used the Chrome already on the laptop.
-93. **Up, read through its API, is the planned next source of transactions.** The owner is moving their spending to Up, which publishes an API for a customer's own data. v1 is unchanged: CommBank files stay the only source of rows, and nothing for Up is built until a later decision says when. What that decision has to settle is listed here so it is not rediscovered. A row from Up can change after it is first seen, from held to settled, or be deleted, where an export row never changes. Up gives no balance per transaction, so the balance chain that guards an export has no equivalent, and a row's identity would be Up's own id. Up gives the time of purchase and the raw text, which CommBank only gives in a statement PDF. Up can call a webhook when a transaction is created, settled or deleted, signed with a shared secret, but a call from Up cannot pass Google sign-in, so the choice is between a route outside sign-in and fetching on a timer or when the app is opened. The access token is one more secret. The weekly export reminder and the rule that stops reminders on stale data assume a weekly file. If income stays at CommBank, two sources feed one budget, and a second account is out of v1. The synthetic generator would need an Up-shaped source, because the public repo runs on synthetic data. *Alternatives:* building it inside v1, which reopens Milestone 1's finished import design before the product has been used; leaving it unrecorded. *Why:* the owner's decision. Read from Up's published API description on 2026-12-13: a personal access token made in the app, read endpoints for accounts and transactions, writes only for tags, a transaction's category and webhooks, no endpoint that moves money, a status of held or settled on each transaction, and filters by date and status. Up calls the API a beta and limits it to personal use, and gives no rate limit as a number. Nothing was run against Up.
+93. **Up, read through its API, is the planned next source of transactions.** The owner is moving their spending to Up, which publishes an API for a customer's own data. v1 is unchanged: CommBank files stay the only source of rows, and nothing for Up is built until a later decision says when. What that decision has to settle is listed here so it is not rediscovered. A row from Up can change after it is first seen, from held to settled, or be deleted, where an export row never changes. Up gives no balance per transaction, so the balance chain that guards an export has no equivalent, and a row's identity would be Up's own id. Up gives the time of purchase and the raw text, which CommBank only gives in a statement PDF. Up can call a webhook when a transaction is created, settled or deleted, signed with a shared secret, but a call from Up cannot pass Google sign-in, so the choice is between a route outside sign-in and fetching on a timer or when the app is opened. The access token is one more secret. The weekly export reminder and the rule that stops reminders on stale data assume a weekly file. If income stays at CommBank, two sources feed one budget, and a second account is out of v1. The synthetic generator would need an Up-shaped source, because the public repo runs on synthetic data. *Alternatives:* building it inside v1, which reopens Milestone 1's finished import design before the product has been used; leaving it unrecorded. *Why:* the owner's decision. Read from Up's published API description on 2026-12-13: a personal access token made in the app, read endpoints for accounts and transactions, writes only for tags, a transaction's category and webhooks, no endpoint that moves money, a status of held or settled on each transaction, and filters by date and status. Up calls the API a beta and limits it to personal use, and gives no rate limit as a number. Nothing was run against Up. *Changed by decisions 146 and 147: Up is built in Milestone 3, fetched when the app is used and not through a webhook.*
 94. **Routes are tested with FastAPI's test client inside `pytest`.** A route test uses a database copied from the template and the scripted fake model, and starts no server. Each route gets its session, its model and its clock through FastAPI's dependencies, which is what lets a test swap them. The few browser tests (decision 92) are the only tests that start a real server. *Alternatives:* a real server for every route test, which is slower and needs a free port for each test file. *Why:* tested. The test client read a streamed answer event by event in 30 ms with no server and no port. A dependency override swapped the real model for a scripted one, and the real one, set to raise an error if reached, was not reached. The test client had already carried an upload and the size cap in the checks for decision 88.
 95. **Logs are one JSON line per event from Python's built-in `logging`, kept by Google's log service for 30 days, and a log line never carries transaction content.** A line carries ids, counts and event names. It never carries a merchant, an amount, a memo or message text. The model base sets `hide_input_in_errors`, so a refused row cannot print its value. The HTTP libraries' own loggers are set to warnings only, so no outgoing address is logged. In production the lines are stored in Google Cloud Logging, in the project's default log bucket, with retention set to 30 days, and are read in the console's Logs Explorer, on the Cloud Run service's Logs tab, or from the laptop with `make logs`, which wraps `gcloud run services logs read`. A logged stack trace becomes an entry in Google's Error Reporting, which is set to email when a new kind of error first appears. Locally the same events print as plain text in the terminal that runs `make dev` and are not stored. What the model did, with its content, stays in LangSmith (see the privacy table), not in the logs. *Alternatives:* `structlog`, one more library for a nicer way to attach fields, not tested; Sentry, a new outside service that would receive stack traces, not tested. *Why:* Cloud Run collects whatever the app prints with no library, recognises `severity` and `message` in a JSON line, and turns a logged stack trace into an error report with no setup (Google's docs, read on 2026-12-13). Tested locally: the built-in `logging` wrote 16 valid JSON lines, with `uvicorn`'s own lines and two stack traces through the same formatter. Two leaks were found. A Pydantic error on a bad row printed the row's value, and did not once `hide_input_in_errors` was set. The HTTP library logged the full address of each outgoing call, and Telegram's address contains the bot token. Not confirmed: the size of Google's free log allowance, and whether error reports cost anything, because the pricing page returned no text. Reading logs with `gcloud` and the email on a new error are untested until Milestone 6.
 96. **Telegram is called with a plain `httpx` request, and Cloud Tasks with Google's `google-cloud-tasks` library.** `httpx` is Budgie's one HTTP library, with a timeout on every call. Sending a message is one small function. Both adapters are tested with fakes, and no test touches the network. A task is named after its nudge row, so a retry cannot create a second task. A used task name stays locked for up to 24 hours, so a replaced row must get a new id, and the timer's design carries that note. *Alternatives:* `python-telegram-bot`, whose send is async only, against decision 82, and most of which a send-only app would not use; Cloud Tasks by plain HTTP calls, about 40 MB less in the image but with the request shape and the sign-in written by hand, not tested. *Why:* Telegram's docs describe a send as one POST with a JSON body, with a button that can open a link, a 4,096 character limit and at most one message a second to a chat. That send was built with `httpx` against a fake transport, with no network. `httpx` is already installed, because FastAPI's test client needs it. Google's own Python example for a task uses `google-cloud-tasks`, which has a sync client: the task for one nudge was built offline with its name, send time and identity token, and the library imported in 149 ms. Nothing was sent to Telegram or to Google.
@@ -1513,7 +1776,7 @@ Entries 82 onward come from the stack review on 2026-12-13, which listed every p
 
 Entries 104 to 122 come from the Milestone 2 design on 2026-12-16. The worked examples and checks are under [Milestone 2 in detail](#milestone-2-in-detail-categorisation-and-money-core).
 
-104. **Build proposals and calculations before the setup conversation.** Synthetic answers exercise the same confirmations as setup. The owner writes eval logic, graphs and tools. Application tagging is a fixed call in the domain. *Alternatives:* supply finished budgets, or bring the interview forward. *Why:* the read tools in Milestone 3 need figures and the proposals deserve testing before Milestone 4. *Decision 140 makes an exception for ticket #14 and the judge ticket.*
+104. **Build proposals and calculations before the setup conversation.** Synthetic answers exercise the same confirmations as setup. The owner writes eval logic, graphs and tools. Application tagging is a fixed call in the domain. *Alternatives:* supply finished budgets, or bring the interview forward. *Why:* the read tools in Milestone 3 need figures and the proposals deserve testing before Milestone 4. *Decision 140 makes an exception for ticket #14 and the judge ticket.* *Decision 161 makes an exception for all of Milestone 3.*
 105. **Keep the transaction mapping in the ledger and give each new table to the module that changes it.** *Alternatives:* share mapped classes across modules. *Why:* decisions 76 and 89 keep the storage private while dates, classifications and amounts cross the boundary as checked values.
 106. **Seed the general list per account and keep four buckets outside the spending lines.** *Alternatives:* use the user's budget as the list, or hide unresolved debits. *Why:* decision 5 lets two budgets group the same categories differently. Uncategorised spending must still reduce the available amount.
 107. **Parse the export first and use statement evidence to fill gaps.** *Alternatives:* wait for statements, or treat every description as a brand. *Why:* the 12-row fixture gives 11 descriptions and 10 merchant or payee keys after grouping the refund. Recent purchases need to work before a statement arrives.
@@ -1521,7 +1784,7 @@ Entries 104 to 122 come from the Milestone 2 design on 2026-12-16. The worked ex
 109. **Give the tagger only the fields needed for each unseen key.** *Alternatives:* a whole transaction, or remove all payee names. *Why:* a payee and memo explain a transfer under decision 31. Balances and raw statement text add exposure without being needed for this classification.
 110. **Validate and save one bounded batch at a time.** *Alternatives:* one unbounded request, or save a partial answer. *Why:* a missed id must never shift one merchant's answer onto another. Completed batches survive a later failure and review is capped without dropping cases.
 111. **Detect regular payments by calendar rhythm, direction and amount, subject to confirmation.** *Alternatives:* identical day gaps and exact prices. *Why:* six invented monthly purchases posted 25 to 35 days apart. Only one interval was 30 days. A calendar window caught all six. The tolerances are starting values.
-112. **Keep dated, contiguous cycles and calculate as of the upload.** *Alternatives:* apply today's settings to all history, or use purchase dates. *Why:* a changed schedule or late statement must not move spending between old budgets. Incomplete evidence is shown explicitly.
+112. **Keep dated, contiguous cycles and calculate as of the upload.** *Alternatives:* apply today's settings to all history, or use purchase dates. *Why:* a changed schedule or late statement must not move spending between old budgets. Incomplete evidence is shown explicitly. *Refined by decision 145: the as-of date is the last time Budgie got the owner's data, from either bank.*
 113. **Propose flexible amounts from 13 complete weeks of average spending and reserves from annual costs.** *Alternatives:* the median week, or a single window for every bill. *Why:* two $65 haircuts average $10 a week and have a median of zero. A yearly bill can be absent for all 13 weeks.
 114. **Hold preserves the net saving rate when proposed and a fixed amount once confirmed.** *Alternatives:* preserve past dollars, or automatically index the goal to pay. *Why:* a pay rise can support the same rate while an occasional bonus should not rewrite a goal. Negative saving is reported and Break even starts at zero.
 115. **Use whole weeks to set Steady and Stretch, then divide the total using the qualifying weeks.** Protect occasional lines missing from those weeks. *Alternatives:* optimise each line separately, copy a single week, or use a whole year. *Why:* in six invented weeks the separate limits totalled $80, achieved zero times. The $105 whole-week limit was achieved twice. In a second example after a change in spending, the 13-week limit held in four recent weeks and the annual one in none.
@@ -1551,16 +1814,35 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 134. **Confidence is a number from 0 to 1, and the review cutoff is chosen on development and frozen.** This changes the high, medium and low of "Milestone 2 in detail". Budgie checks the range. The eval reports wrong answers saved without review and right answers sent to review. A second model's probability, from TypeSafe's Jev, is tried later on synthetic outputs only. *Alternatives:* three levels, of which the code used two; a second model for confidence in production, which adds a recipient to decision 31 and a second path to decision 90. *Why:* a number lets the cutoff be chosen from results. The two mistakes cost different things: a wrong budget line, or one of five weekly review slots.
 135. **Three trials wherever a result is compared or reported.** Coverage must reach the baseline mean less the larger of 2 points or the baseline's spread. Golden cases and forbidden counts must hold in every trial, and cases that pass only sometimes are counted. The held-out baseline is three trials in one sitting. This refines decision 122, and the figures still wait for the baseline (decision 29). *Alternatives:* one run each; one held-out run. *Why:* a move from 109 to 111 of 120 on single runs can be noise.
 136. **The dataset is built in the repo and mirrored to LangSmith, and an uploaded run is a named experiment.** This changes decision 52, where named experiments began at Milestone 8. Each case is one row with its scores, and the experiment's name carries the dataset, split, prompt digest and model. A run refuses to upload when LangSmith's copy differs from the repo's. *Alternatives:* LangSmith as the source of the dataset; local results only until Milestone 8. *Why:* the generator already knows the planted answers, git keeps the history, and a fresh clone can rebuild the baseline. LangSmith's comparison view shows which cases flipped between two prompts.
-137. **A judge meets two bars on each of three runs, and is calibrated when its dataset arrives.** At least 8 of 10 planted failures caught, and at most 1 of 20 good outputs flagged. Ten of the thirty labels are written before the judge's prompt. The model is chosen per question on those labels, with Opus as the default candidate. This changes decisions 52 and 53. The first judge asks whether a proposed type is the same kind of business as the planted one. It is a ticket after the #14 baseline, with Opus and Jev as candidates. *Alternatives:* keep the single 85% bar; calibrate in Milestone 8. *Why:* a judge that catches all 10 failures and flags 4 of 20 good outputs agrees 87% of the time, and the first judged dataset arrives in Milestone 4.
-138. **Live evals also run in GitHub Actions, from Milestone 3.** One job takes a dataset name. It runs three development trials on the owner's own pull requests that touch a prompt, model settings, the code under test or the dataset, and on request. Golden cases and forbidden outcomes block a merge, and coverage only reports until its spread is known. Uploading is off by default, the key has a low spending cap, and pull requests from forks never receive it. This changes decision 52. *Alternatives:* live runs on the laptop only; build the job in Milestone 2. *Why:* an eval that depends on memory gets skipped. The tagging prompt is about to be frozen, so the job first pays when the agent's prompts start changing.
-139. **Every dataset follows one eval contract, and shared code waits for the second dataset.** The contract is listed under "Evals". *Alternatives:* a shared framework in ticket #14; decide per dataset. *Why:* with one dataset built, a general shape is a guess. The contract stops each new dataset reopening these choices.
+137. **A judge meets two bars on each of three runs, and is calibrated when its dataset arrives.** At least 8 of 10 planted failures caught, and at most 1 of 20 good outputs flagged. Ten of the thirty labels are written before the judge's prompt. The model is chosen per question on those labels, with Opus as the default candidate. This changes decisions 52 and 53. The first judge asks whether a proposed type is the same kind of business as the planted one. It is a ticket after the #14 baseline, with Opus and Jev as candidates. *Alternatives:* keep the single 85% bar; calibrate in Milestone 8. *Why:* a judge that catches all 10 failures and flags 4 of 20 good outputs agrees 87% of the time, and the first judged dataset arrives in Milestone 4. *Decision 158 makes an exception for the first judge of chat answers, which gives information only until Milestone 7.*
+138. **Live evals also run in GitHub Actions, from Milestone 3.** One job takes a dataset name. It runs three development trials on the owner's own pull requests that touch a prompt, model settings, the code under test or the dataset, and on request. Golden cases and forbidden outcomes block a merge, and coverage only reports until its spread is known. Uploading is off by default, the key has a low spending cap, and pull requests from forks never receive it. This changes decision 52. *Alternatives:* live runs on the laptop only; build the job in Milestone 2. *Why:* an eval that depends on memory gets skipped. The tagging prompt is about to be frozen, so the job first pays when the agent's prompts start changing. *Changed by decision 159: the owner starts it with a label, and it must pass on the latest commit before a merge.*
+139. **Every dataset follows one eval contract, and shared code waits for the second dataset.** The contract is listed under "Evals". *Alternatives:* a shared framework in ticket #14; decide per dataset. *Why:* with one dataset built, a general shape is a guess. The contract stops each new dataset reopening these choices. *Decision 159 moves the shared code out in Milestone 3.*
 140. **For ticket #14 and the judge ticket, agents write the eval logic.** This is an exception to decision 104. Graphs and tools stay with the owner. *Alternatives:* agents scaffold and review only. *Why:* the owner's choice for these two tickets.
 141. **Incoming money held for confirmation passes the saved-state check, and the report counts it.** This changes decision 125. Budgie saves no category for money in until the owner confirms its payer, so such a row keeps the model's answer unapplied without overwriting it. Each trial reports how many rows were held. *Alternatives:* keep decision 125 as written, so the check fails on every run. *Why:* the owner's choice, in ticket #14. The first live trials held five correctly answered incoming transfers in every trial, and the check failed for all six. A check that is always red hides the overwrite it exists to catch.
-142. **One private check runs the tagger on the owner's own transactions, read from Up.** This is an exception to decision 32, and eval datasets stay synthetic only. The owner labels each distinct merchant, and each payee with its direction and memo, before any answer exists, and sets the pass mark before the run. The check uses the prompt, model settings and cutoff of the published baseline, over three trials. It sends the fields in decision 109 after the identity checks in decision 31, with LangSmith off. The rows, labels, answers and counts stay in the gitignored `data/` folder, and only pass or fail is shared. Nothing is imported, so Up is still not a source of rows (decision 93). Agents write this check, which extends decision 140. *Alternatives:* use the transactions as held-out cases, which would publish them; disguise them, which decision 128 rules out; wait for real use, which finds the same mistakes later. *Why:* the owner's choice. The first held-out baseline passed every case, so it cannot show how the tagger copes with real spending.
+142. **One private check runs the tagger on the owner's own transactions, read from Up.** This is an exception to decision 32, and eval datasets stay synthetic only. The owner labels each distinct merchant, and each payee with its direction and memo, before any answer exists, and sets the pass mark before the run. The check uses the prompt, model settings and cutoff of the published baseline, over three trials. It sends the fields in decision 109 after the identity checks in decision 31, with LangSmith off. The rows, labels, answers and counts stay in the gitignored `data/` folder, and only pass or fail is shared. Nothing is imported, so Up is still not a source of rows (decision 93). Agents write this check, which extends decision 140. *Alternatives:* use the transactions as held-out cases, which would publish them; disguise them, which decision 128 rules out; wait for real use, which finds the same mistakes later. *Why:* the owner's choice. The first held-out baseline passed every case, so it cannot show how the tagger copes with real spending. *Changed by decision 146: Up becomes a source of rows in Milestone 3. Decision 155 replaces the identity checks.*
+143. **With no confirmed budget, spending questions are answered from the history, and a setup page with no AI is built in Milestone 3.** The page covers steps 1 to 6 of Setup with one confirm button, and it will not save a plan that does not add up. The guided conversation, the habit interview and changes by chat stay in Milestone 4. This is an exception to "budgets change only through chat". *Alternatives:* load budgets by script until Milestone 4; bring the whole conversation forward. *Why:* without a budget the owner could not use most of this milestone on their own money, and the calculations already exist.
+144. **A thread exists for each cycle from the first confirmed budget on, and the Overview steps back through earlier cycles.** This changes the rule that every cycle in the history has a thread. Earlier cycles are counted back from payday and show spending only. *Alternatives:* a thread for every cycle in the history; no view of earlier cycles. *Why:* the owner's choice. A year of empty threads buries the current one, and looking back is something to read, not a conversation.
+145. **The as-of date is the last time Budgie got the owner's data.** That is the upload day for CommBank, moved only by a newer export, and the last successful update for Up. The newest transaction's date is shown beside it. When Up is connected, figures follow Up. On the synthetic profile the date is chosen. This refines decision 112. *Alternatives:* the newest transaction's date; today's date. *Why:* three quiet days are not three days of missing data, and today's date would claim knowledge Budgie does not have.
+146. **Up joins in Milestone 3 beside CommBank uploads, and both banks feed one budget.** This settles when decision 93 is built and changes "a second account is out of v1". `bank_accounts` holds one row for each account at a bank, and every other table stays keyed on the one account. Transfers between the owner's own accounts never count. A confirmed subscription charged to CommBank counts from its due date, marked "not seen yet" until an upload shows it. *Alternatives:* CommBank first and Up later; a budget for each bank; a row in `accounts` for each bank, which would make every domain function handle several accounts. *Why:* the owner has mostly moved to Up, with an occasional subscription still on CommBank.
+147. **An Up purchase counts from the moment it is held, and stays on the day it was made.** Up's own id identifies the row. Settling can change its amount, and a dropped hold removes it from every figure. CommBank rows keep their posted date. *Alternatives:* count a purchase only once it settles; move it to the day it settles. *Why:* Friday's dinner should lower safe-to-spend on Friday, and a purchase should not change cycle because the bank took three days.
+148. **New transactions are saved and categorised straight away, from either bank.** A failed model call leaves the rows saved and Uncategorised, to be tried at the next update. Habits, reviews and reminders wait for the upload graph in Milestone 5. *Alternatives:* save only, and categorise with a command; build the upload graph now. *Why:* new rows with no categories make the budget table wrong as soon as they arrive.
+149. **Old threads stay open to chat.** "What happened" means the thread's own cycle, and anything about money left means today. Every figure names its dates or says "today". This changes "old threads are an archive". *Alternatives:* read-only old threads; an old thread that answers everything as of its own cycle. *Why:* the owner wants to open November and ask what a transaction was. "What can I spend?" answered for a finished cycle would mislead.
+150. **The figure check runs just before each figure is shown, and accepts amounts typed in the same message.** One retry, then the answer is withheld. An amount from an earlier answer must be looked up again. This refines the check described with decision 40 and settles the open item on typed amounts. *Alternatives:* check the finished answer; hold the whole answer until it is checked; accept only amounts a tool repeats back. *Why:* in a test, a wrong figure was already on the screen when a check at the end ran. Holding the whole answer loses the streaming. "Yes, $180 fits" should not need a lookup to say $180.
+151. **Milestone 3 has eight read tools.** `get_cycle_overview`, `get_spending`, `find_transactions` and `get_safe_to_spend` first, then `check_affordability`, `get_goal_status`, `project_balance` and `list_recurring`. `get_spending` gains a filter by merchant type. *Alternatives:* only the first four; all fourteen read tools. *Why:* these eight answer the first and third of the three questions from data that exists. The other six need habits, guides or projections from later milestones.
+152. **The run function is `Chat`, whose `ask` yields status lines, words and exactly one final turn.** This settles decision 77 for the chat graph. Model problems arrive as an outcome and never raise. The record of tool calls comes from the graph itself. Updating Up and saving to `thread_items` stay outside. *Alternatives:* a function that returns only when finished, with streaming added around it; an argument that the function fills with tool calls. *Why:* the app needs the stream and the evals need the final turn, and one interface gives both. The model is the only thing that varies, so it is the only seam.
+153. **The agent is an explicit loop: goal, decide, act, record, stop or continue, respond.** Claude decides and writes. Code runs the tools, keeps the state and enforces the stops. The state is a record for each question, separate from the conversation. After 10 lookups Claude is told to answer with what it has, and a further request ends the turn. The steps are always saved with the answer, and "How I worked this out" shows them. The loop is `create_agent` with Budgie's rules added. *Alternatives:* give up at 10 lookups with an error; keep steps only in LangSmith; a hand-written graph. *Why:* the owner's choice of design. An answer that says what it could not check beats an error, and saved steps let the owner check an answer themselves. `create_agent` already is this loop, and the added rules worked in it with a scripted model.
+154. **Within a thread Claude keeps its lookups and drops its private thinking.** Questions, answers, tool calls and results stay. Thinking, blocked answers and unfinished lookups are removed once, before the next question. No summarising inside a thread in this milestone, which changes "in-thread summarising is on". *Alternatives:* keep only questions and answers; keep everything. *Why:* the owner wants follow-ups to build on earlier lookups. Claude's thinking is valid only in the exact conversation that produced it, so keeping it while removing a blocked answer, or while the instructions change, can make a request fail. Summarising edits the history in the same way, and a thread is far below the context limit.
+155. **Names and addresses may go to Claude, and account, BSB and card numbers are masked.** This changes decision 31. One rule covers chat and tagging, and the owner name and address settings are removed. LangSmith holds the same masked text. *Alternatives:* keep blocking the owner's name and address. *Why:* the owner's choice. A name is a small addition to the merchants, amounts and payees already sent, and the block needed two settings and withheld every case when either was missing. The numbers are what a fraudster could use.
+156. **Chat runs on Sonnet 5.6, the answer judge on Opus 5.6, and the questions choose the effort.** Low effort is kept if every golden question passes in every trial, otherwise medium. Tagging stays on Haiku 5.5. This changes decision 53. *Alternatives:* Sonnet 5.5 and Opus 5.5, as planned; medium effort with no test. *Why:* the newer models cost the same, and there are no chat results yet for a change to disturb.
+157. **The `questions` dataset starts with 20 examples, ten of them golden, and its tools run for real.** The remaining 20 come in Milestone 8. The table of fakes waits for write tools. *Alternatives:* all 40 now; faked tool results. *Why:* 20 cover each tool, a missing budget, an old thread and the things Budgie must not do. Faked results would miss a tool that returns the wrong figure.
+158. **One simple judge starts now, and its verdicts are information only.** It asks whether an answer responds directly, without burying the point. It sees the question, earlier messages, the answer and the dated note, and not the lookups. The owner marks its mistakes, and those become labels for calibrating it in Milestone 7. This is an exception to decision 137, which calibrates a judge when its dataset arrives. *Alternatives:* no judge until it is calibrated; a judge that blocks a merge. *Why:* the owner wants to start simple and improve it. Marking real verdicts produces labels sooner than writing thirty in advance, and an unchecked judge should not stop a merge.
+159. **The live check runs when the owner adds a label, and golden questions must pass on the latest commit before a merge.** This changes decision 138, where it ran on every matching pull request. The eval code shared between datasets moves out of the categorisation evals, as decision 139 planned. *Alternatives:* run on every push; run only on the laptop. *Why:* a pull request often gets several pushes, and paying for each buys nothing.
+160. **The setup page can be reopened at any time.** Changes start with the next cycle, except in the first cycle, when they apply straight away. A change that has not started can be replaced. This refines the rule that a change applies from the next cycle. *Alternatives:* always the next cycle; always straight away. *Why:* a first budget often has a mistake, and living with it for a month helps nobody. After that, changing a budget in the middle of a cycle would let an overspend be edited away.
+161. **Milestone 3 is three tickets, and agents write all of it.** This is an exception to decision 104 for this milestone only, covering the agent, the tools and the eval logic. The owner approves paid runs, reviews the pull requests and marks the judge's mistakes. *Alternatives:* five smaller tickets; the owner writes the agent and tools by hand. *Why:* the owner's choice.
 
 ## Open questions
 
-Every architecture item is decided (decisions 31 to 71), and Milestones 1 and 2 are designed in detail. What is left is facts that can only be tested by building, and values to tune.
+Every architecture item is decided (decisions 31 to 71), and Milestones 1 to 3 are designed in detail. What is left is facts that can only be tested by building, and values to tune.
 
 ### To verify, each at the milestone that can test it
 
@@ -1584,11 +1866,19 @@ Every architecture item is decided (decisions 31 to 71), and Milestones 1 and 2 
 | How long does a new connection to Neon's direct address take from Cloud Run? And does Neon's pooled address accept a search path given at connect time? Neither was tested (decision 83). | First hour of Milestone 6 | A slow connection only raises the cost of the first query after a sleep, since the pools reuse connections. The pooled address stays unused. |
 | Does a transaction keep the same date from one export to the next? If it does, an export row could match on its own date only. Today a new row that repeats a stored row's amount and balance within 3 days is taken for it when the two exports do not overlap: stored +$10 on 19 Jan leaving $110, then an export starting 20 Jan with another +$10 on 21 Jan leaving $110. The row is dropped and a gap is reported. | When two overlapping real exports can be compared | The identity rule stays at 3 days for both sources (decision 63) |
 | Does Playwright's browser install and run inside GitHub Actions? The browser tests ran only against the Chrome on the laptop (decision 92). | The ticket that adds the first browser test | Run the browser tests from `make check` on the laptop only, and leave them out of the Actions run |
-| Do the model calls behave against the real API as the built requests suggest: native structured output on Haiku 5.5 and Sonnet 5.5, effort, and a refusal raised as `ModelRefusalError`? The offline checks do not establish live behaviour (decisions 90 and 122). | Milestone 2, first live synthetic calls | Compare the same request through Anthropic’s own library before changing adapters. Keep refusal handling open until observed live. |
-| How does LangSmith show three trials, and a score left out for a case, when results are computed first and attached afterwards (decision 136)? | Ticket #14, with one approved upload of invented data | One experiment per trial |
-| Do experiment rows on the free plan expire with their traces? | Ticket #14 | The local per-case results file and the baseline file in the repo are the record |
-| Does the size of a tagging call change accuracy? Ten cases against 25, once on development (decision 131). | Ticket #14, before the freeze | Call size becomes a recorded setting, chosen on purpose |
-| Do the model's confidence numbers spread out, or bunch at a few values (decision 134)? | Ticket #14, first live development run | Two levels in the prompt, or a second model's probability after the experiment in the judge ticket |
+| Is a refusal raised as `ModelRefusalError` by the real API? Native structured output and effort work live on Haiku 5.5 and Sonnet 5.5, checked in ticket #14. No refusal has been seen live. | When one is first seen | The scripted refusal test stands. Compare the same request through Anthropic’s own library before changing adapters. |
+| How does LangSmith show three trials, and a score left out for a case, when results are computed first and attached afterwards (decision 136)? Still open: ticket #14 uploaded no experiment. | The first approved upload of invented data | One experiment per trial |
+| Do experiment rows on the free plan expire with their traces? | The first approved upload | The local per-case results file and the baseline file in the repo are the record |
+| Does the real API accept a history with its thinking and blocked answers removed (decision 154)? It worked with a scripted model. | Milestone 3, the first step of ticket 2 | Keep only questions and answers from earlier messages |
+| Does tracing work for the Sonnet chat job, and does the trace hold only masked text? The chat job has never been traced. | Milestone 3, ticket 2, its first real use | Tracing stays off for chat until it does |
+| Does an Up purchase's amount include its round-up, or is the round-up a row of its own? The API description does not say. | Milestone 3, ticket 3, on the owner's own data | Follow what the account balance shows |
+
+**Answered in ticket #14, on development data**
+
+| Question | Answer |
+|---|---|
+| Does the size of a tagging call change accuracy (decision 131)? | Not for the worse: 92.2% at 10 cases a call and 94.2% at 25. The application uses 25. |
+| Do the model's confidence numbers spread out (decision 134)? | Partly. They run from 0.05 to 0.98 and bunch on round numbers. |
 
 ### Values to tune
 
@@ -1596,8 +1886,9 @@ Every architecture item is decided (decisions 31 to 71), and Milestones 1 and 2 
 - **Detection and suggestion thresholds:** 6 of 13 weeks, $10 a week, 60% real purchase dates, three months between fixed-commitment suggestions, one review in four. Starting values, tuned against the evals.
 - **Eval targets** for categorisation, detection and routing: set after each first baseline run (decision 29).
 - **Model costs:** estimates until Milestone 3 measures them.
-- **Reminder and context settings:** the 30-minute lateness rule, three cycle summaries in the context block, and the in-thread summarising threshold.
-- **Amounts you typed yourself:** the figure check passes an amount only if it appeared in a tool result that turn. An amount from your own message ("can I afford $180?") needs a rule: either tools echo it back, or the check also accepts amounts from that turn's message. To settle at Milestone 3, when the check is first built.
+- **Reminder and context settings:** the 30-minute lateness rule and three cycle summaries in the context block.
+- **Milestone 3 starting values:** 10 lookups for a question, 5 minutes before Up is fetched again, and re-reading at least 30 days of Up.
+- **Amounts you typed yourself:** settled by decision 150.
 - **Fixed messages:** each one sets up the next when it fires, and each upload tops them up. If that proves fragile, Cloud Scheduler's three free jobs are the alternative.
 
 ### Product details left for setup or later
@@ -1611,9 +1902,9 @@ Confirmed 2026-12-12 in the architecture session (decision 55). The order is unc
 
 0. **Architecture.** Done on 2026-12-12.
 1. **Skeleton and import.** The repo layout, Compose with Postgres on port 5433, the Makefile (`make dev`, `make test`), Alembic migrations, tests on a database copied from a template, and GitHub Actions. The `ledger` module: the CSV importer (identity rule, file hash, balance-chain check), statement enrichment with the 95% rule, and files that never touch the disk. A small command line for migrating, importing and generating. The full design is under "Milestone 1 in detail". The profile switch, the synthetic generator for both file types (posting lag, planted habits, decoys), `.env.example`, `.gitignore`, a README stub.
-2. **Categorisation and money core.** The seeded taxonomy, structural rules, the merchant table, model tagging of unseen merchants and new transfers, corrections, recurring detection, cycles, budget lines, safe-to-spend and the low-cash projection. `llm.py` with the scripted fake model. Three synthetic personas. Tracing on, eval tiers 1 and 2, and the `categorisation` dataset with its baseline. Budget and goal proposals run with scripted setup answers. See [Milestone 2 in detail](#milestone-2-in-detail-categorisation-and-money-core). A fifth ticket after the baseline adds the first calibrated judge (decision 137).
-3. **Single agent and the cycle threads.** One agent with read tools, `threads` and `thread_items`, the six-event contract with generated types, the three-column layout with the phone sheet and links, upload through the composer, and the first `questions` examples with the figure check. Token costs are measured here and replace the estimates. The live eval job in GitHub Actions, and the eval code shared between datasets (decisions 138 and 139).
-4. **Setup interview.** The setup graph and the habit interview graph with their pause cards. The approval middleware with the first write tools. The `interview` dataset.
+2. **Categorisation and money core.** The seeded taxonomy, structural rules, the merchant table, model tagging of unseen merchants and new transfers, corrections, recurring detection, cycles, budget lines, safe-to-spend and the low-cash projection. `llm.py` with the scripted fake model. Three synthetic personas. Tracing on, eval tiers 1 and 2, and the `categorisation` dataset with its baseline. Budget and goal proposals run with scripted setup answers. See [Milestone 2 in detail](#milestone-2-in-detail-categorisation-and-money-core). The first calibrated judge (decision 137) moved out to its own ticket, #18, which can run beside Milestone 3.
+3. **Single agent and the cycle threads.** The web app with its Overview and Transactions pages, a setup page with no AI, one agent with eight read tools and the figure check, `threads` and `thread_items`, the six-event contract with generated types, Up beside CommBank upload, and the first 20 `questions` with a simple judge. Token costs are measured here and replace the estimates. The live eval job in GitHub Actions, and the eval code shared between datasets (decisions 138, 139 and 159). Three tickets, written by agents (decision 161). See [Milestone 3 in detail](#milestone-3-in-detail-your-money-on-screen-chat-and-both-banks).
+4. **Setup interview.** The setup graph and the habit interview graph with their pause cards, beside the setup page from Milestone 3. The approval middleware with the first write tools. The `interview` dataset.
 5. **Habits loop.** Open types, discovery on upload, suggestions with generate, choose and check, the full upload graph, the review with its per-habit choices, reminder rows (written and logged, not yet sent), cycle close, cycle summaries and the context block. The `discovery`, `suggestions`, `reminders` and `review` datasets.
 6. **Telegram, scheduling and hosting.** First hour: test a stream through Google sign-in on Cloud Run. Then Cloud Run, Neon, the Cloud Tasks timer, the five send-only messages with the firing rules, `make deploy` and the push-to-`main` pipeline (decision 85), `make backup` with one tested restore, and the feedback mirror to LangSmith. **The eight-week personal trial starts when this is done.**
 7. **Supervisor and specialists.** Subagents as tools, the rest of the 23 tools, the two-layer trajectory and labels, subscription tracking, short-term goals, "what if" projections, routine facts, and the guides corpus with hybrid search on Voyage embeddings (opt the Voyage account out of training first). The `routing`, `writes` and `guides` datasets.
