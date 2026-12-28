@@ -119,3 +119,12 @@ def test_only_the_exact_upper_case_names_are_read(name: str) -> None:
 
     assert settings.profile == "synthetic"
     assert settings.database_url_real is None
+
+
+def test_review_cutoff_is_a_number_in_the_unit_interval() -> None:
+    assert config.load({}).review_cutoff == 0.5
+    for value in ("0", "0.73", "1"):
+        assert config.load({"BUDGIE_REVIEW_CUTOFF": value}).review_cutoff == float(value)
+    for value in ("-0.1", "1.1", "NaN", "high"):
+        with pytest.raises(config.ConfigError, match="BUDGIE_REVIEW_CUTOFF"):
+            config.load({"BUDGIE_REVIEW_CUTOFF": value})

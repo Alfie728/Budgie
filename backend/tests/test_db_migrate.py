@@ -32,10 +32,16 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
 
     second = _migrate(empty_database_url)
 
-    assert first == ["0001_ledger", "0002_categorise", "0003_plan", "0004_plan_evidence"]
+    assert first == [
+        "0001_ledger",
+        "0002_categorise",
+        "0003_plan",
+        "0004_plan_evidence",
+        "0005_confidence",
+    ]
     assert second == []
     with psycopg.connect(empty_database_url) as conn:
-        assert _migration_record(conn) == record == [("0004_plan_evidence",)]
+        assert _migration_record(conn) == record == [("0005_confidence",)]
         assert _tables(conn) == tables
     assert tables == {
         "alembic_version",
@@ -247,7 +253,12 @@ def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
             " balance_cents, description, created_by_import)"
             " VALUES (1, '2026-12-01', -100, 100, 'Example Shop', 1)"
         )
-    assert _migrate(empty_database_url) == ["0002_categorise", "0003_plan", "0004_plan_evidence"]
+    assert _migrate(empty_database_url) == [
+        "0002_categorise",
+        "0003_plan",
+        "0004_plan_evidence",
+        "0005_confidence",
+    ]
     assert _migrate(empty_database_url) == []
     engine = db.engine(empty_database_url)
     with Session(engine) as session:
@@ -309,7 +320,7 @@ def test_plan_upgrade_preserves_confirmed_amounts_and_limits_old_payer_correctio
             INSERT INTO recurring (account_id,merchant_id,incoming,confirmed_on,evidence)
               VALUES (1,1,true,'2026-01-05','{"category":null}');
         """)
-    assert db.migrate(engine) == ["0004_plan_evidence"]
+    assert db.migrate(engine) == ["0004_plan_evidence", "0005_confidence"]
     with Session(engine) as session:
         approved = money.plan(session, account, date(2026, 1, 6))
         assert approved and (approved.target, approved.expected) == (10000, 100000)
@@ -327,3 +338,25 @@ def test_plan_upgrade_preserves_confirmed_amounts_and_limits_old_payer_correctio
         income, purchase = ledger.movements(session, account, start=date(2026, 1, 5))
         assert income.category == "income" and purchase.category == "uncategorised"
     engine.dispose()
+
+
+def test_confidence_upgrade_preserves_review_and_missing_scores(empty_database_url: str) -> None:
+    engine = db.engine(empty_database_url)
+    try:
+        with engine.begin() as connection:
+            command.upgrade(db._alembic_config(connection), "0004_plan_evidence")
+            connection.exec_driver_sql("INSERT INTO accounts (name) VALUES ('Earlier')")
+            connection.exec_driver_sql("""
+                INSERT INTO merchants (account_id, key, name, confidence, review)
+                VALUES (1, 'bay', 'Bay', 'low', 'low'),
+                       (1, 'hill', 'Hill', 'medium', NULL),
+                       (1, 'lake', 'Lake', 'high', NULL),
+                       (1, 'park', 'Park', NULL, 'unresolved')
+            """)
+        assert db.migrate(engine) == ["0005_confidence"]
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT confidence, review FROM merchants ORDER BY key"
+            ).all() == [(0.0, "low"), (0.5, None), (1.0, None), (None, "unresolved")]
+    finally:
+        engine.dispose()

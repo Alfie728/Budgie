@@ -5,6 +5,7 @@ from typing import Literal
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
     Identity,
@@ -56,6 +57,7 @@ class Merchant(Base):
             ["categories.account_id", "categories.slug"],
             name="merchant_default_fk",
         ),
+        CheckConstraint("confidence BETWEEN 0 AND 1", name="confidence"),
         UniqueConstraint("account_id", "id"),
         UniqueConstraint("account_id", "key"),
     )
@@ -67,7 +69,7 @@ class Merchant(Base):
     memo: Mapped[str | None]
     category: Mapped[str | None]
     type_slug: Mapped[str | None]
-    confidence: Mapped[Literal["high", "medium", "low"] | None] = mapped_column(Text)
+    confidence: Mapped[float | None]
     shown_week: Mapped[date | None]
     review: Mapped[Literal["unresolved", "low"] | None] = mapped_column(Text)
     confirmed_payer: Mapped[bool] = mapped_column(server_default=false())

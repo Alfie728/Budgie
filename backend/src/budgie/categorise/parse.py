@@ -45,6 +45,25 @@ def export_locations(rows: list[Movement]) -> set[str]:
     }
 
 
+_SERVICES = {"sq", "square", "paypal", "zeller"}
+
+
+def _merchant_parts(text: str) -> tuple[str, str | None]:
+    text = re.sub(r" Card (?:xx|\*+)\d{4}$", "", text, flags=re.I)
+    text = re.sub(r"^(?:Refund |Direct Debit \d+ )", "", text, flags=re.I)
+    suffix = re.fullmatch(r"(.+) \(([^()]+)\)", text)
+    if not suffix:
+        return text, None
+    name, location = suffix.groups()
+    return name, None if normal(location).startswith("via ") else location
+
+
+def needs_seller(description: str) -> bool:
+    """A payment service's seller depends on location evidence from other rows."""
+    name, _ = _merchant_parts(normal(description))
+    return name in _SERVICES
+
+
 def identify(row: Movement, locations: set[str]) -> Identity:
     text = " ".join(row.description.split())
     transfer = re.fullmatch(
@@ -69,19 +88,11 @@ def identify(row: Movement, locations: set[str]) -> Identity:
         return Identity(name=text, rule="income")
     if row.amount_cents > 0 and normal(text).startswith("salary "):
         return Identity(name=text[7:], rule="income")
-    text = re.sub(r" Card (?:xx|\*+)\d{4}$", "", text, flags=re.I)
-    text = re.sub(r"^(?:Refund |Direct Debit \d+ )", "", text, flags=re.I)
-    suffix = re.fullmatch(r"(.+) \(([^()]+)\)", text)
-    if suffix:
-        name, location = suffix.groups()
-        if normal(location).startswith("via "):
-            location = None
-        elif not _location(location):
-            return Identity(name="", held=row.id)
-    else:
-        name, location = text, None
-    if normal(name) in {"sq", "square", "paypal"}:
-        return _seller(row, locations)
+    name, location = _merchant_parts(text)
+    if location and not _location(location):
+        return Identity(name="", held=row.id)
+    if normal(name) in _SERVICES:
+        return _seller(row, locations, normal(name))
     if row.raw_description and not normal(text).startswith("direct "):
         raw = _card(row.raw_description)
         if raw:
@@ -93,20 +104,24 @@ def identify(row: Movement, locations: set[str]) -> Identity:
     return Identity(name=name, location=location)
 
 
-def _card(raw: str) -> str | None:
+def _card(raw: str, facilitator: str | None = None) -> str | None:
     match = re.fullmatch(
-        r"(?:Refund )?(?:(?:SQ|PAYPAL) ?\* ?)?(.+?)"
+        r"(?:Refund )?(?:(SQ|PAYPAL|ZELLER) ?\* ?)?(.+?)"
         r"(?: NS| NSW| VIC| QLD| WA| SA| ACT| NT| TAS)? AUS Card (?:xx|\*+)\d{4}",
         raw,
         re.I,
     )
-    return match[1] if match else None
+    if not match:
+        return None
+    if facilitator and normal(match[1] or "") != facilitator:
+        return None
+    return match[2]
 
 
-def _seller(row: Movement, locations: set[str]) -> Identity:
-    raw = row.raw_description or ""
-    card = _card(raw)
-    if card and re.match(r"^(?:SQ|PAYPAL) ?\*", raw, re.I) and " " in card:
+def _seller(row: Movement, locations: set[str], facilitator: str) -> Identity:
+    prefix = "sq" if facilitator == "square" else facilitator
+    card = _card(row.raw_description or "", prefix)
+    if card and " " in card:
         # The last word alone might be part of the brand. Require a location
         # independently seen in an export before splitting the statement.
         matches = [place for place in locations if normal(card).endswith(" " + place)]

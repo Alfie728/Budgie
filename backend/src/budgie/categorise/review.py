@@ -18,7 +18,7 @@ class ReviewCase(Model):
     merchant: str | None
     memo: str | None
     category: str | None
-    confidence: Literal["low", "medium", "high"] | None
+    confidence: float | None
     proposed_category: str | None
     direction: Direction | None
     reason: Literal["unresolved", "low"]

@@ -96,7 +96,7 @@ def test_live_wire_payload_and_trace_offline(
                     "id": 1,
                     "category": "shopping",
                     "merchant_type": "fast_food",
-                    "confidence": "medium",
+                    "confidence": 0.5,
                 }
             ]
         }
@@ -128,9 +128,22 @@ def test_live_wire_payload_and_trace_offline(
     )
     result = categorise.run(session, account_id, llm.Live(settings))
     assert result.pending == (1 if stop == "end_turn" else 2)
+    sent, withheld = result.rows
+    assert (
+        sent.sent
+        and sent.failure
+        == {"end_turn": None, "refusal": "refusal", "max_tokens": "truncated"}[stop]
+    )
+    assert not withheld.sent and withheld.failure is None and withheld.answer is None
     assert len(wire) == len(traces) == 1
     assert traces[0]["project_name"] == "budgie-synthetic"
     assert wire[0]["output_config"]["format"]["type"] == "json_schema"
+    schema = json.dumps(wire[0]["output_config"]["format"]["schema"])
+    assert '"minimum"' not in schema and '"maximum"' not in schema
+    assert (
+        llm.Batch.model_json_schema()["$defs"]["Answer"]["properties"]["confidence"]["type"]
+        == "number"
+    )
     assert wire[0]["output_config"]["effort"] == "low"
     assert wire[0]["max_tokens"] == 4096
     assert traces[0]["inputs"] == {"system": wire[0]["system"], "messages": wire[0]["messages"]}
@@ -167,3 +180,85 @@ def test_live_adapter_refuses_mismatched_profile_and_unchecked_requests(
         categorise.run(session, account_id, llm.Live(real))
     with pytest.raises(ValueError):
         llm.Live(real).tag(llm.Request(cases=[llm.Case(id=1, merchant="Unsafe 123456")], types=[]))
+
+
+@pytest.mark.parametrize("envelope", ["plain", "thinking", "redacted_thinking"])
+def test_synthetic_live_check_without_upload_needs_no_trace_key(
+    monkeypatch: pytest.MonkeyPatch,
+    envelope: str,
+) -> None:
+    def no_tracer(*args: object, **kwargs: object) -> None:
+        pytest.fail("A local run must not open a trace client")
+
+    def respond(transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["output_config"]["format"]["type"] == "json_schema"
+        content = [{"type": "text", "text": '{"answers":[]}'}]
+        if envelope == "thinking":
+            content.insert(0, {"type": envelope, "thinking": "", "signature": "fixture"})
+        if envelope == "redacted_thinking":
+            content.insert(0, {"type": envelope, "data": "fixture"})
+        return httpx.Response(
+            200,
+            json={
+                "id": "invented",
+                "type": "message",
+                "role": "assistant",
+                "model": payload["model"],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+                "content": content,
+            },
+        )
+
+    monkeypatch.setattr(Client, "__init__", no_tracer)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    settings = config.load(
+        {
+            "ANTHROPIC_API_KEY": "dummy",
+            "BUDGIE_OWNER_NAME": "Taylor Example",
+            "BUDGIE_OWNER_ADDRESS": "10 Mock Street",
+        }
+    )
+    request = llm.Request(cases=[llm.Case(id=1, merchant="Sample Shop")], types=[])
+    assert llm.Live(settings, upload=False).tag(request) == llm.Batch(answers=[])
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        [],
+        [{"type": "thinking", "thinking": '{"answers":[]}'}],
+        [{"type": "text", "text": "{}"}, {"type": "text", "text": '{"answers":[]}'}],
+        [{"type": "tool_use"}, {"type": "text", "text": '{"answers":[]}'}],
+        [{"type": "text", "text": 1}],
+    ],
+)
+def test_structured_replies_require_one_unambiguous_text_block(content: object) -> None:
+    with pytest.raises(llm.BatchFailure, match="invalid"):
+        llm._answer_text(content)
+
+
+def test_adapter_preserves_transport_timeout(
+    session: Session, account_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def timeout(transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("Timeout", request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", timeout)
+    settings = config.load(
+        {
+            "ANTHROPIC_API_KEY": "dummy",
+            "BUDGIE_OWNER_NAME": "Taylor Example",
+            "BUDGIE_OWNER_ADDRESS": "10 Mock Street",
+        }
+    )
+    ledger.import_file(
+        session,
+        account_id,
+        b'"Transaction Date","Description","Amount","Balance"\n'
+        b'"01/12/2026","Safe Shop","-12.34","122"',
+    )
+    result = categorise.run(session, account_id, llm.Live(settings, upload=False))
+    assert result.rows[0].failure == "timeout"

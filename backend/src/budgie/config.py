@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     owner_name: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_NAME")
     owner_address: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_ADDRESS")
     profile: Profile = Field("synthetic", validation_alias="BUDGIE_PROFILE")
+    review_cutoff: float = Field(0.5, ge=0, le=1, validation_alias="BUDGIE_REVIEW_CUTOFF")
     database_url_synthetic: SecretStr = Field(
         SecretStr(f"{_COMPOSE_SERVER}/budgie_synthetic"),
         validation_alias="BUDGIE_DATABASE_URL_SYNTHETIC",
@@ -87,8 +88,10 @@ def load(environ: Mapping[str, str] = os.environ) -> Settings:
     try:
         settings = Settings(**values)
     except ValidationError as error:
-        # Every address is text and any text is accepted, so only the profile can fail.
-        if [problem["loc"] for problem in error.errors()] != [("BUDGIE_PROFILE",)]:
+        fields = {problem["loc"] for problem in error.errors()}
+        if ("BUDGIE_REVIEW_CUTOFF",) in fields:
+            raise ConfigError("BUDGIE_REVIEW_CUTOFF must be a number from 0 to 1.") from None
+        if ("BUDGIE_PROFILE",) not in fields:
             raise
         profile = values["BUDGIE_PROFILE"]
         raise ConfigError(

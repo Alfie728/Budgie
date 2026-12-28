@@ -91,7 +91,7 @@ def _tagger(persona: Rhythm) -> llm.Scripted:
         if kind and kind not in ("tea_and_boba", "food_delivery", "fast_food"):
             merchant_type = llm.Proposal(name=kind, definition=f"A {kind} merchant")
         answers.append(
-            llm.Answer(id=index, category=category, merchant_type=merchant_type, confidence="high")
+            llm.Answer(id=index, category=category, merchant_type=merchant_type, confidence=1.0)
         )
         if len(cases) == 25:
             flush()

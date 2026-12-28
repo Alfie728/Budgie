@@ -3,25 +3,35 @@
 import hashlib
 from typing import Literal
 
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from budgie import accounts, config, ledger, llm
 from budgie.model import Model
 
-from .parse import Identity, export_locations, identify, normal
+from .parse import Identity, export_locations, identify, needs_seller, normal
 from .tables import Alias, CategoryRow, Merchant, TypeRow
 from .tagging import SPENDING, tag
 
 
+class SavedRow(Model):
+    """Only the row chosen to represent a distinct key was sent in this run."""
+
+    row: ledger.Movement
+    sent: bool
+    answer: llm.Answer | None
+    failure: llm.Failure | None
+
+
 class Result(Model):
+    rows: list[SavedRow] = Field(repr=False)
     pending: int
     failed_batches: int = 0
 
 
 class _Plan(Model):
-    result: Result
-    unseen: dict[str, Identity]
+    unseen: dict[str, tuple[int, Identity]]
     types: list[llm.MerchantType]
 
 
@@ -37,28 +47,52 @@ def run(session: Session, account_id: int, tagger: llm.Tagger | None = None) -> 
     if tagger and session.in_transaction():
         raise ValueError("Tagging requires a session outside a transaction")
     with session.begin_nested() if session.in_transaction() else session.begin():
-        plan = _resolve(session, account_id)
+        plan = _resolve(session, account_id, review_cutoff=settings.review_cutoff)
+    checked: dict[int, llm.Answer] = {}
+    failed: dict[int, llm.Failure] = {}
     if tagger:
         keys = sorted(plan.unseen)
         for start in range(0, len(keys), 25):
-            cases = {
-                k: plan.unseen[k]
-                for k in keys[start : start + 25]
-                if (v := plan.unseen.get(k)) and llm.safe(settings, v.name, v.location, v.memo)
-            }
-            if cases:
-                try:
-                    answers = tag(
-                        settings,
-                        tagger,
-                        cases,
-                        [t for t in plan.types if llm.safe(settings, t.slug, t.name, t.definition)],
-                    )
-                except (llm.BatchFailure, TimeoutError, ValueError):
-                    return Result(pending=plan.result.pending, failed_batches=1)
-                with session.begin():
-                    plan = _resolve(session, account_id, answers=answers)
-    return plan.result
+            cases = {}
+            for key in keys[start : start + 25]:
+                if key in plan.unseen:
+                    _, identity = plan.unseen[key]
+                    if llm.safe(settings, identity.name, identity.location, identity.memo):
+                        cases[key] = identity
+            if not cases:
+                continue
+            try:
+                answers = tag(
+                    settings,
+                    tagger,
+                    cases,
+                    [t for t in plan.types if llm.safe(settings, t.slug, t.name, t.definition)],
+                )
+            except llm.BatchFailure as error:
+                failed = {plan.unseen[k][0]: error.kind for k in cases}
+                break
+            checked.update({plan.unseen[k][0]: answer for k, answer in answers.items()})
+            with session.begin():
+                plan = _resolve(
+                    session, account_id, review_cutoff=settings.review_cutoff, answers=answers
+                )
+
+    # Read back what won, including any correction made while a call was in flight.
+    with session.begin_nested() if session.in_transaction() else session.begin():
+        rows = ledger.movements(session, account_id)
+    return Result(
+        pending=sum(row.source is None for row in rows),
+        failed_batches=int(bool(failed)),
+        rows=[
+            SavedRow(
+                row=row,
+                sent=row.id in checked or row.id in failed,
+                answer=checked.get(row.id),
+                failure=failed.get(row.id),
+            )
+            for row in rows
+        ],
+    )
 
 
 Scope = Literal["transaction", "merchant", "payee", "destination", "payer"]
@@ -83,7 +117,7 @@ def correct(
     with session.begin_nested() if session.in_transaction() else session.begin():
         if session.get(CategoryRow, (account_id, category)) is None:
             raise ValueError("Unknown category")
-        _resolve(session, account_id, correction=change)
+        _resolve(session, account_id, review_cutoff=config.load().review_cutoff, correction=change)
 
 
 def _remember(
@@ -111,6 +145,7 @@ def _identities(
     }
     by_id = {m.id: m for m in merchants.values()}
     locations = export_locations(rows)
+    location_key = hashlib.sha256("\0".join(sorted(locations)).encode()).hexdigest()
     found = {}
     new: dict[str, Identity] = {}
     for row in rows:
@@ -121,6 +156,8 @@ def _identities(
                 "debit" if row.amount_cents < 0 else "credit",
             )
         )
+        if needs_seller(row.description):
+            evidence += "\0" + location_key
         digest = hashlib.sha256(evidence.encode()).hexdigest()
         alias = aliases.get(digest)
         if alias:
@@ -246,6 +283,7 @@ def _resolve(
     session: Session,
     account_id: int,
     *,
+    review_cutoff: float,
     correction: _Correction | None = None,
     answers: dict[str, llm.Answer] | None = None,
 ) -> _Plan:
@@ -270,8 +308,7 @@ def _resolve(
     for merchant in merchants.values():
         merchant.review = None
     changes = {}
-    pending = 0
-    unseen: dict[str, Identity] = {}
+    unseen: dict[str, tuple[int, Identity]] = {}
     for row in rows:
         identity = identities[row.id]
         merchant = merchants[identity.key]
@@ -296,15 +333,18 @@ def _resolve(
                 fresh.discard(identity.key)
             else:
                 source = "merchant"
-            if merchant.confidence == "low" and not merchant.review:
+            if (
+                merchant.confidence is not None
+                and merchant.confidence < review_cutoff
+                and not merchant.review
+            ):
                 merchant.review = "low"
         elif identity.direction == "out" and not identity.memo and name in defaults:
             category, source = defaults[name], "merchant"
         else:
             merchant.review = "unresolved"
-            pending += 1
             if not merchant.category and not identity.held and (eligible or identity.direction):
-                unseen.setdefault(identity.key, identity)
+                unseen.setdefault(identity.key, (row.id, identity))
         resolution = ledger.Resolution(
             merchant_id=merchant.id,
             merchant=merchant.name or None,
@@ -318,7 +358,6 @@ def _resolve(
             changes[row.id] = resolution
     ledger.apply_resolutions(session, account_id, changes)
     return _Plan(
-        result=Result(pending=pending),
         unseen=unseen,
         types=[
             llm.MerchantType.model_validate(types[slug], from_attributes=True)

@@ -29,6 +29,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "--import-mode=importlib"
 
 [tool.ruff]
@@ -39,7 +40,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests", "migrations"]
+files = ["src", "tests", "migrations", "evals"]
 
 # For drafting a migration from the mapped classes, run in backend/:
 #   uv run alembic revision --autogenerate --rev-id 0002_<name> -m "<what it adds>"
