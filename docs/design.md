@@ -6,7 +6,7 @@ This is the public design, agreed on 2026-12-12 before any code was written. It 
 
 - **No real bank data appears here.** Rules were tested against a real export, and the counts from those tests are kept privately. Every figure in an example is made up.
 - **Specs, briefs and tickets are written from this document.** Anything it does not settle is listed under "Open questions".
-- **Working agreement.** The owner writes the agent graph, the tools and the eval logic by hand. Agents may build the rest, scaffold and review. Agents write the eval logic for ticket #14 and the judge ticket (decision 140).
+- **Working agreement.** The owner writes the agent graph, the tools and the eval logic by hand. Agents may build the rest, scaffold and review. Agents write the eval logic for ticket #14, the judge ticket and the private check (decisions 140 and 142).
 
 ## Scope
 
@@ -352,7 +352,7 @@ flowchart TB
 | Voyage AI (from Milestone 7) | The guide passages when the index is built, and at each search the question as the Guides specialist words it. No transactions or balances, but the question can carry whatever was typed into a general money question. | Discarded after processing once the account has opted out of training. Kept, and possibly used for training, until then. |
 
 - **Never sent or stored anywhere:** the account number, BSB, the user's own name and address, statement files and their raw page text. Code parses a statement in memory and keeps only the transaction rows.
-- **Eval datasets are synthetic only.** The dataset scripts refuse to run on the real profile.
+- **Eval datasets are synthetic only.** The dataset scripts refuse to run on the real profile. One private check reads the owner's own transactions, and only its pass or fail is shared (decision 142).
 - **Nothing from `budgie-real` is shared or screenshotted.** Demo material comes from the synthetic personas.
 - **The README carries a "what leaves your machine" note** with this table, for anyone running their own copy.
 
@@ -1556,6 +1556,7 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 139. **Every dataset follows one eval contract, and shared code waits for the second dataset.** The contract is listed under "Evals". *Alternatives:* a shared framework in ticket #14; decide per dataset. *Why:* with one dataset built, a general shape is a guess. The contract stops each new dataset reopening these choices.
 140. **For ticket #14 and the judge ticket, agents write the eval logic.** This is an exception to decision 104. Graphs and tools stay with the owner. *Alternatives:* agents scaffold and review only. *Why:* the owner's choice for these two tickets.
 141. **Incoming money held for confirmation passes the saved-state check, and the report counts it.** This changes decision 125. Budgie saves no category for money in until the owner confirms its payer, so such a row keeps the model's answer unapplied without overwriting it. Each trial reports how many rows were held. *Alternatives:* keep decision 125 as written, so the check fails on every run. *Why:* the owner's choice, in ticket #14. The first live trials held five correctly answered incoming transfers in every trial, and the check failed for all six. A check that is always red hides the overwrite it exists to catch.
+142. **One private check runs the tagger on the owner's own transactions, read from Up.** This is an exception to decision 32, and eval datasets stay synthetic only. The owner labels each distinct merchant, and each payee with its direction and memo, before any answer exists, and sets the pass mark before the run. The check uses the prompt, model settings and cutoff of the published baseline, over three trials. It sends the fields in decision 109 after the identity checks in decision 31, with LangSmith off. The rows, labels, answers and counts stay in the gitignored `data/` folder, and only pass or fail is shared. Nothing is imported, so Up is still not a source of rows (decision 93). Agents write this check, which extends decision 140. *Alternatives:* use the transactions as held-out cases, which would publish them; disguise them, which decision 128 rules out; wait for real use, which finds the same mistakes later. *Why:* the owner's choice. The first held-out baseline passed every case, so it cannot show how the tagger copes with real spending.
 
 ## Open questions
 
