@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from "react";
 import type { BudgetOverview, SpendingOverview } from "@/api/client";
 import { overviewQuery, transactionsQuery } from "@/api/queries";
 import {
+  addDays,
   count,
   fullDate,
   listed,
@@ -149,6 +150,20 @@ function Budget({ data, tabs }: { data: BudgetOverview; tabs: ReactNode }) {
   );
 }
 
+/** How long the figure has to last. A weekly budget inside fortnightly pay lasts its own week. */
+function lasts({ end, today, next_payday: payday }: BudgetOverview, over: boolean) {
+  const left = daysLeft({ end, today });
+  const toGo =
+    left === 0 ? "This is the last day of the cycle." : `${count(left, "day", "days")} left`;
+  const close = left === 0 ? toGo : `${toGo}${payday === end ? "" : " in this cycle"}.`;
+  if (!payday) return close;
+  // The pay may have arrived since the last data did.
+  if (payday <= today) return `Payday was due on ${spokenDate(payday)}. ${close}`;
+  if (over) return `Payday is ${spokenDate(payday)}. ${close}`;
+  if (payday <= end) return `Until payday, ${spokenDate(payday)}. ${close}`;
+  return `Until this cycle ends on ${spokenDate(addDays(end, -1))}. Payday is ${spokenDate(payday)}.`;
+}
+
 function SafeToSpend({
   data,
   safe,
@@ -158,11 +173,6 @@ function SafeToSpend({
 }) {
   const state = mood(data);
   const left = daysLeft(data);
-  const payday = data.next_payday && spokenDate(data.next_payday);
-  const toGo =
-    left === 0
-      ? "This is the last day of the cycle."
-      : `${count(left, "day", "days")} left${data.next_payday === data.end ? "" : " in this cycle"}.`;
   return (
     <div className="space-y-2">
       <Answer
@@ -170,10 +180,7 @@ function SafeToSpend({
         title={state === "over" ? "Over what you can spend" : "Safe to spend"}
         state={state}
       >
-        <p>
-          {payday && (state === "over" ? `Payday is ${payday}. ` : `Until payday, ${payday}. `)}
-          {toGo}
-        </p>
+        <p>{lasts(data, state === "over")}</p>
       </Answer>
       <AsOf data={data} />
       {/* Never colour alone. A cash shortfall says so in its own notice. */}
@@ -192,10 +199,10 @@ function Finished({ data }: { data: BudgetOverview }) {
   const dates = `Finished cycle, ${period(data.start, data.end)}`;
   const stopped = data.as_of !== null && data.as_of < data.end;
   const result = dayToDayResult(data.lines);
-  if (stopped || data.gaps.length > 0 || result === null) {
+  if (stopped || data.data_from !== null || data.gaps.length > 0 || result === null) {
     return (
       <>
-        <Headline title={stopped ? "This cycle is incomplete" : "Finished cycle"}>
+        <Headline title={stopped || data.data_from ? "This cycle is incomplete" : "Finished cycle"}>
           <AsOf data={data} />
         </Headline>
         {stopped && data.as_of && (
@@ -239,10 +246,19 @@ function CashWarning({
   const names = new Map(data.lines.map((line) => [line.slug, line.name]));
   const held = new Map<string, number>();
   const skipped: string[] = [];
+  let { uncovered } = cash;
   for (const cut of cash.cuts) {
     const name = names.get(cut.slug) ?? cut.slug.replaceAll("_", " ");
-    if (cut.speed === "now") held.set(name, (held.get(name) ?? 0) + cut.cents);
-    else skipped.push(`${money(cut.cents)} of ${name} due ${shortDate(cut.effective)}`);
+    if (cut.speed === "now") {
+      // The projection can run into the next cycle, which has a budget of its own.
+      const when = cut.effective < data.end ? "" : ` after ${shortDate(addDays(data.end, -1))}`;
+      held.set(name + when, (held.get(name + when) ?? 0) + cut.cents);
+    } else if (cut.effective < data.today) {
+      // It has been due since the last data arrived, so it is too late to stop.
+      uncovered += cut.cents;
+    } else {
+      skipped.push(`${money(cut.cents)} of ${name} due ${shortDate(cut.effective)}`);
+    }
   }
   const steps = [
     held.size > 0 &&
@@ -264,8 +280,8 @@ function CashWarning({
       </p>
       {steps.length > 0 && (
         <p className="font-semibold text-ink">
-          {cash.uncovered > 0 ? "To get closer" : "To stay above it"}, {steps.join(", and ")}.
-          {cash.uncovered > 0 && ` That still leaves you ${money(cash.uncovered)} short of it.`}
+          {uncovered > 0 ? "To get closer" : "To stay above it"}, {steps.join(", and ")}.
+          {uncovered > 0 && ` That still leaves you ${money(uncovered)} short of it.`}
         </p>
       )}
     </Notice>

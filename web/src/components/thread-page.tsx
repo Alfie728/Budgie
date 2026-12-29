@@ -26,7 +26,8 @@ export function ThreadPage() {
   const queries = useQueryClient();
   const main = useRef<HTMLElement>(null);
   const { data: thread, error, refetch } = useQuery(threadQuery(key));
-  const cycles = useQuery(threadsQuery).data?.cycles ?? [];
+  const known = useQuery(threadsQuery).data?.cycles;
+  const cycles = known ?? [];
 
   // `current` is only a way in. The address then names the thread itself, so it can be kept.
   useEffect(() => {
@@ -44,7 +45,8 @@ export function ThreadPage() {
   const view = readPanel(search.panel) ?? (key === "setup" ? null : OVERVIEW);
   // A thread's key is its cycle's first day, so its money need not wait for the thread.
   const cycle = view?.cycle ?? (key === "setup" ? "current" : key);
-  const ready = key !== "current" && !error;
+  const missing = error !== null && !thread;
+  const ready = key !== "current" && !missing;
   const overview = useQuery({
     ...overviewQuery(cycle),
     enabled: ready && view?.page === "overview",
@@ -92,7 +94,7 @@ export function ThreadPage() {
       </TopBar>
       <div className="flex-1 lg:grid lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_26.25rem]">
         <main ref={main} className="px-4 pt-5 pb-10 lg:min-h-0 lg:overflow-y-auto lg:px-10 lg:pt-7">
-          {error && !thread ? (
+          {missing ? (
             <div className="@container space-y-4">
               <h1 className="headline">This page can't be opened</h1>
               <Failed error={error} retry={() => void refetch()} />
@@ -100,7 +102,7 @@ export function ThreadPage() {
           ) : key === "current" ? (
             <Loading label="Opening this cycle" />
           ) : !view ? (
-            <Setup budgeted={cycles.length > 0} tabs={phoneTabs} />
+            <Setup budgeted={known && known.length > 0} tabs={phoneTabs} />
           ) : view.page === "overview" ? (
             <Overview cycle={cycle} tabs={phoneTabs} />
           ) : (
@@ -122,7 +124,9 @@ export function ThreadPage() {
         <div className="sticky bottom-0 border-t border-line bg-side px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
           <Button
             className="w-full"
-            onClick={() => void navigate({ search: (now) => ({ ...now, chat: "open" }) })}
+            onClick={() =>
+              void navigate({ search: (now) => ({ ...now, chat: "open" }), resetScroll: false })
+            }
           >
             <MessageSquareText className="size-4" aria-hidden />
             Open the chat
@@ -137,6 +141,7 @@ export function ThreadPage() {
             void navigate({
               search: ({ panel }) => (panel ? { panel } : {}),
               replace: true,
+              resetScroll: false,
             })
           }
           title="Chat"

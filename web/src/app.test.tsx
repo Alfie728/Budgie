@@ -282,6 +282,19 @@ describe("moving around", () => {
   });
 });
 
+describe("a failed refresh", () => {
+  it("keeps the chat and the dates on screen", async () => {
+    open("/t/2026-11-20");
+    expect(await screen.findByText("$41.20 so far.")).toBeVisible();
+    delete replies["/api/threads/2026-11-20"];
+    window.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.getByText("$41.20 so far.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Earlier cycle" })).toBeVisible();
+  });
+});
+
 describe("the Overview", () => {
   const lineOf = (name: string) => screen.getByText(name).closest("li");
 
@@ -385,6 +398,54 @@ describe("the Overview", () => {
     });
   });
 
+  describe("how long the figure lasts", () => {
+    const showWith = (more: Partial<BudgetOverview>) => {
+      replies["/api/panel/overview/2026-11-20"] = { ...budget, ...more };
+      open("/t/2026-11-20");
+    };
+
+    it("is this cycle when the budget is shorter than the pay", async () => {
+      showWith({ next_payday: "2026-12-11" });
+      expect(
+        await screen.findByText(
+          "Until this cycle ends on Thursday 3 December. Payday is Friday 11 December.",
+        ),
+      ).toBeVisible();
+    });
+
+    it("does not count down to a payday that has passed since the last data", async () => {
+      showWith({ next_payday: "2026-11-26" });
+      expect(await screen.findByText(/^Payday was due on Thursday 26 November\./)).toBeVisible();
+      expect(screen.queryByText(/Until payday/)).toBeNull();
+    });
+  });
+
+  it("leaves out bills it is too late to stop, and names cuts that wait for the next cycle", async () => {
+    const cash = budget.cash;
+    if (!cash) throw new Error("The sample has a projection");
+    const cut = { slug: "groceries", speed: "now" as const, effective: "2026-11-26", cents: 3000 };
+    replies["/api/panel/overview/2026-11-20"] = {
+      ...budget,
+      cash: {
+        ...cash,
+        gap: 9000,
+        cuts: [
+          cut,
+          // Today is 27 November, two days after the last data.
+          { slug: "rent_or_mortgage", speed: "next_bill", effective: "2026-11-26", cents: 1000 },
+          { ...cut, effective: "2026-12-04", cents: 5000 },
+        ],
+        uncovered: 0,
+      },
+    } satisfies BudgetOverview;
+    open("/t/2026-11-20");
+    expect(
+      await screen.findByText(
+        "To get closer, hold back $30.00 from Groceries and $50.00 from Groceries after 3 Dec. That still leaves you $10.00 short of it.",
+      ),
+    ).toBeVisible();
+  });
+
   describe("the daily line", () => {
     const groceries = { slug: "groceries", name: "Groceries", group: "Food" };
     const chart = { name: /^Money for day-to-day spending: \$522\.90/ };
@@ -431,6 +492,14 @@ describe("the Overview", () => {
       expect(screen.getByText("$60.50")).toHaveAttribute("data-mood", "fine");
       expect(screen.getByText("Finished cycle, 6 Nov – 19 Nov")).toBeVisible();
       expect(screen.queryByText("Safe to spend")).toBeNull();
+    });
+
+    it("gives no result when its first days are missing", async () => {
+      replies["/api/panel/overview/2026-11-20"] = { ...finished, data_from: "2026-11-09" };
+      open("/t/2026-11-20");
+      expect(await screen.findByText("This cycle is incomplete")).toBeVisible();
+      expect(screen.getByText(/Your history starts on 9 Nov/)).toBeVisible();
+      expect(screen.queryByText(/your day-to-day budget/)).toBeNull();
     });
 
     it("gives no result when its last days are missing", async () => {
