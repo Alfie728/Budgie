@@ -3,7 +3,7 @@ export type Widths = { threads: number; chat: number };
 export type Side = keyof Widths;
 
 const LIMITS = { threads: { min: 11, max: 20 }, chat: { min: 18, max: 40 } };
-const USUAL: Widths = { threads: 12.5, chat: 24 };
+export const USUAL: Widths = { threads: 12.5, chat: 24 };
 /** The least the money can have. */
 export const MONEY = 30;
 const KEY = "budgie:widths";

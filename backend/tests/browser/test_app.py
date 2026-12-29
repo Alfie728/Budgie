@@ -152,11 +152,14 @@ def test_the_columns_keep_the_widths_they_are_dragged_to(wide: Page, address: st
     expect_widths(260, 540)
     wide.set_viewport_size({"width": 1440, "height": 900})
     expect_widths(260, 636)
+    # A double-click puts a column back to its usual width.
+    wide.mouse.dblclick(1440 - 636, 500)
+    expect_widths(260, 384)
     # Dragged nearly shut, a column hides. Its button brings it back as wide as it was.
     drag(260, 40)
     expect(threads).to_have_count(0)
     wide.get_by_role("button", name="Show threads").click()
-    expect_widths(260, 636)
+    expect_widths(260, 384)
 
 
 @pytest.mark.parametrize("side", ["threads", "chat"])
@@ -180,8 +183,21 @@ def test_a_column_slides_and_can_be_turned_round(wide: Page, address: str, side:
     assert abs(button["x"] + button["width"] / 2 - edge) < 50
     show.click()
     expect(column).to_have_js_property("offsetWidth", full)
+    # Nothing sticks out of the window on the way, which would flash its scrollbars.
+    wide.evaluate(
+        """() => {
+          const page = document.documentElement;
+          window.widest = 0;
+          const look = () => {
+            window.widest = Math.max(window.widest, page.scrollWidth - page.clientWidth);
+            requestAnimationFrame(look);
+          };
+          look();
+        }"""
+    )
     hide.click()
     expect(column).to_have_count(0)
+    assert wide.evaluate("window.widest") == 0
     show.click()
     wide.wait_for_timeout(100)
     assert column.evaluate(part)

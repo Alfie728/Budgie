@@ -1,6 +1,14 @@
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { fitColumns, MONEY, readWidths, saveWidths, type Side, type Widths } from "@/lib/columns";
+import {
+  fitColumns,
+  MONEY,
+  readWidths,
+  saveWidths,
+  USUAL,
+  type Side,
+  type Widths,
+} from "@/lib/columns";
 import { cn, useRoom } from "@/lib/utils";
 
 /**
@@ -30,7 +38,9 @@ export function Columns({
 
   // What was open when the columns last stood still. A hidden column stays until it has slid away.
   const [still, setStill] = useState(open);
-  const sliding = still.threads !== open.threads || still.chat !== open.chat;
+  // A width put back to the usual one slides there too.
+  const [resetting, setResetting] = useState(false);
+  const sliding = resetting || still.threads !== open.threads || still.chat !== open.chat;
   const there = { threads: open.threads || still.threads, chat: open.chat || still.chat };
   // Its content keeps its full width as it goes, so nothing in it wraps again.
   const full = fitColumns(chosen, there, room).widths;
@@ -42,7 +52,9 @@ export function Columns({
       const running = () =>
         [...(group.current?.children ?? [])].flatMap((column) => column.getAnimations());
       while (running().length) await Promise.allSettled(running().map((a) => a.finished));
-      if (current) setStill({ threads: open.threads, chat: open.chat });
+      if (!current) return;
+      setStill({ threads: open.threads, chat: open.chat });
+      setResetting(false);
     };
     void wait();
     return () => {
@@ -94,7 +106,8 @@ export function Columns({
   return (
     <Resizable
       ref={group}
-      className="flex-1 lg:min-h-0"
+      // Clipped, or the line at the edge of a hidden column gives the window scrollbars.
+      className="flex-1 lg:min-h-0 lg:overflow-clip"
       data-sliding={slides ? "" : undefined}
       layout={layout}
       // One rem for each key press, and five with Shift.
@@ -102,10 +115,14 @@ export function Columns({
       largeStep={500 / room}
       onLayoutChange={(sizes, { reason, event }) => {
         if (reason === "resize") return;
-        // Enter or a double-click hides a column in one go, so it slides like its button.
+        // The library's name for both Enter and a double-click on an edge.
         if (reason === "collapse") {
           const side = open.threads && (sizes[0] ?? 0) < 0.01 ? "threads" : "chat";
-          return onHide(side, event instanceof KeyboardEvent);
+          if (event instanceof KeyboardEvent) return onHide(side, true);
+          const reset = { ...chosen, [side]: USUAL[side] };
+          setChosen(reset);
+          saveWidths(reset);
+          return setResetting(true);
         }
         const next = read(sizes);
         // An edge put back where it started, as Escape does, never commits.
