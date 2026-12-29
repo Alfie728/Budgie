@@ -16,6 +16,7 @@ from .movements import (
     Movement,
     Resolution,
     apply_resolutions,
+    as_of,
     category_totals,
     confirmed_income,
     coverage,
@@ -27,6 +28,7 @@ from .movements import (
 __all__ = [
     "Resolution",
     "apply_resolutions",
+    "as_of",
     "Movement",
     "movements",
     "ExportRow",

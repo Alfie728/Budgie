@@ -46,7 +46,9 @@ class _Stored(Model):
     enriched: bool
 
 
-def import_file(db: Session, account_id: int, data: bytes) -> ImportResult:
+def import_file(
+    db: Session, account_id: int, data: bytes, *, received_on: date | None = None
+) -> ImportResult:
     """Take in one bank file. The whole file lands or none of it does.
 
     On a session with no transaction open, the file is committed when it lands.
@@ -55,6 +57,9 @@ def import_file(db: Session, account_id: int, data: bytes) -> ImportResult:
 
     An export imported a second time changes nothing. A statement imported a
     second time enriches the rows stored since (decision 78).
+
+    `received_on` is the day the file arrived, which becomes the as-of date
+    (decision 145). Without it, the file is taken to be as old as its newest row.
     """
     sha256 = hashlib.sha256(data).hexdigest()
     with db.begin_nested() if db.in_transaction() else db.begin():
@@ -62,15 +67,20 @@ def import_file(db: Session, account_id: int, data: bytes) -> ImportResult:
         earlier = _already_imported(db, account_id, sha256)
         if data.startswith(b"%PDF"):
             return _import_statement(
-                db, account_id, sha256, data, stored, again=earlier is not None
+                db, account_id, sha256, data, stored, received_on, again=earlier is not None
             )
         if earlier is not None:
             return earlier.model_copy(update={"gaps": find_gaps(stored)})
-        return _import_export(db, account_id, sha256, data, stored)
+        return _import_export(db, account_id, sha256, data, stored, received_on)
 
 
 def _import_export(
-    db: Session, account_id: int, sha256: str, data: bytes, stored: list[_Stored]
+    db: Session,
+    account_id: int,
+    sha256: str,
+    data: bytes,
+    stored: list[_Stored],
+    received_on: date | None,
 ) -> ImportResult:
     """An export creates transactions: every row that claims no stored row is new."""
     rows = parse_csv(data)
@@ -92,7 +102,7 @@ def _import_export(
         value_dates_ignored=0,
         gaps=find_gaps([*stored, *new_rows]),
     )
-    import_id = _record_import(db, account_id, sha256, result)
+    import_id = _record_import(db, account_id, sha256, result, received_on)
     if new_rows:
         db.execute(
             insert(Transaction),
@@ -117,6 +127,7 @@ def _import_statement(
     sha256: str,
     data: bytes,
     stored: list[_Stored],
+    received_on: date | None,
     *,
     again: bool,
 ) -> ImportResult:
@@ -164,7 +175,7 @@ def _import_statement(
     if again:
         import_id = _record_statement_again(db, account_id, sha256, result)
     else:
-        import_id = _record_import(db, account_id, sha256, result)
+        import_id = _record_import(db, account_id, sha256, result, received_on)
     if enriched:
         db.execute(
             update(Transaction),
@@ -278,13 +289,16 @@ def _find_import(db: Session, account_id: int, sha256: str) -> Import | None:
     return db.scalar(select(Import).where(Import.account_id == account_id, Import.sha256 == sha256))
 
 
-def _record_import(db: Session, account_id: int, sha256: str, result: ImportResult) -> int:
+def _record_import(
+    db: Session, account_id: int, sha256: str, result: ImportResult, received_on: date | None
+) -> int:
     record = Import(
         account_id=account_id,
         source=result.source,
         sha256=sha256,
         first_date=result.first_date,
         last_date=result.last_date,
+        received_on=received_on or result.last_date,
         rows_total=result.rows_total,
         rows_new=result.rows_new,
         rows_matched=result.rows_matched,

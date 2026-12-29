@@ -10,7 +10,7 @@ from budgie.synth.history import HistoryRow
 from .dataset import Example
 from .guard import Guard
 
-TRANSPORT = {"timeout", "provider"}
+TRANSPORT: set[llm.Failure] = {"timeout", "provider"}
 
 
 class Outcome(Model):
@@ -46,7 +46,9 @@ def observe(
     result = categorise.run(session, account, tagger)
     # A group fits one call. A failed call saved no answers, so the same
     # account still has empty lookups and the starting types (decision 133).
-    retried = next((r.failure for r in result.rows if r.failure in TRANSPORT), None)
+    retried: llm.Failure | None = next(
+        (r.failure for r in result.rows if r.failure in TRANSPORT), None
+    )
     if retried:
         result = categorise.run(session, account, tagger)
     saved = {

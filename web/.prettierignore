@@ -1,0 +1,5 @@
+dist
+pnpm-lock.yaml
+src/api/types.ts
+generator/types.ts
+generator/api.json

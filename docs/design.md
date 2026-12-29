@@ -867,7 +867,7 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 |---|---|
 | `accounts` | One row today. A display name only. |
 | `bank_accounts` | One row for CommBank and one for each Up account: bank, kind, reported balance and when it was last updated (decision 146) |
-| `imports` | Each file: source, hash, date range, rows new and matched, and the last pipeline step that finished |
+| `imports` | Each file: source, hash, date range, the day it arrived, rows new and matched, and the last pipeline step that finished |
 | `transactions` | Its bank account, `posted_date`, `purchase_date`, `amount_cents`, `balance_cents` (empty for Up), Up's id and state (held, settled or deleted), description, `raw_description`, location, memo, merchant, category and its source |
 | `merchants`, `merchant_aliases` | Brand, kind, category, type, confidence, review state, aliases, transfer keys and their correction scopes |
 | `merchant_types` | The open list of types: slug, name, definition, and status (`provisional`, `confirmed`, `dismissed`) |
@@ -1397,7 +1397,9 @@ Designed on 2026-12-28. Budgie gets its web app. You can see each cycle against 
 | Overview | The budget table, safe-to-spend, savings progress, any low-cash warning, and when each bank was last updated |
 | Transactions | The cycle's rows with pending ones marked, and the review list. Tap a category to change it. |
 
-Arrows on the Overview step back through earlier cycles. Cycles before the first budget are counted back from payday, show spending only, and say "before your first budget".
+Arrows on the Overview step back through earlier cycles. Cycles before the first budget are counted back from payday, show spending only, and say "before your first budget". With no known payday they are calendar months, and the page says so (decision 162).
+
+**A finished cycle shows its budget table and savings, and no safe-to-spend.** A cycle that starts after the as-of date says there is no data yet, never $0 (decision 163).
 
 **One chat card** is built now, the result of a CommBank upload. An Up update posts no card. An empty chat offers a few example questions.
 
@@ -1840,6 +1842,8 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 159. **The live check runs when the owner adds a label, and golden questions must pass on the latest commit before a merge.** This changes decision 138, where it ran on every matching pull request. The eval code shared between datasets moves out of the categorisation evals, as decision 139 planned. *Alternatives:* run on every push; run only on the laptop. *Why:* a pull request often gets several pushes, and paying for each buys nothing.
 160. **The setup page can be reopened at any time.** Changes start with the next cycle, except in the first cycle, when they apply straight away. A change that has not started can be replaced. This refines the rule that a change applies from the next cycle. *Alternatives:* always the next cycle; always straight away. *Why:* a first budget often has a mistake, and living with it for a month helps nobody. After that, changing a budget in the middle of a cycle would let an overspend be edited away.
 161. **Milestone 3 is three tickets, and agents write all of it.** This is an exception to decision 104 for this milestone only, covering the agent, the tools and the eval logic. The owner approves paid runs, reviews the pull requests and marks the judge's mistakes. *Alternatives:* five smaller tickets; the owner writes the agent and tools by hand. *Why:* the owner's choice.
+162. **With no known payday, earlier cycles are calendar months, and the page says why.** This fills in decision 144. With a confirmed budget, earlier cycles count back from the first budget's own cycle. Without one, they count back from the largest regular pay found. *Alternatives:* show no earlier cycles until a payday is confirmed. *Why:* the owner's choice, in ticket #28. Someone with irregular income still sees "1–30 November: $1,840 spent" in place of nothing.
+163. **What is left is shown for the current cycle only, and a cycle newer than the data shows no figures.** A finished cycle keeps its budget table and savings. This applies decisions 145 and 149 to the Overview. Each import now stores the day it arrived, passed in by the caller, because the as-of date depends on it. *Alternatives:* show what a finished cycle ended with; show the new cycle with nothing spent. *Why:* after an upload on 25 November, a cycle starting on 4 December has unknown spending, and $0 would read as none.
 
 ## Open questions
 

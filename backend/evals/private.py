@@ -240,7 +240,7 @@ def measure(settings: config.Settings, cases: Sequence[Labelled], tagger: llm.Ta
                     Read(
                         trial=trial,
                         case=c.case,
-                        failure=result if isinstance(result, str) else None,
+                        failure=None if isinstance(result, dict) else result,
                         answer=answer,
                         right=right,
                         unreviewed_mistake=answer is not None and not right and not reviewed,

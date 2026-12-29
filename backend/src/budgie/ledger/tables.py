@@ -50,6 +50,8 @@ class Import(Base):
     sha256: Mapped[str] = mapped_column(Text)
     first_date: Mapped[date | None] = mapped_column(Date)
     last_date: Mapped[date | None] = mapped_column(Date)
+    # The day the file arrived, passed in by the caller. Empty only for a file with no rows.
+    received_on: Mapped[date | None] = mapped_column(Date)
     rows_total: Mapped[int] = mapped_column(Integer)
     rows_new: Mapped[int] = mapped_column(Integer)
     rows_matched: Mapped[int] = mapped_column(Integer)

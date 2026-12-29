@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -128,3 +129,15 @@ def test_review_cutoff_is_a_number_in_the_unit_interval() -> None:
     for value in ("-0.1", "1.1", "NaN", "high"):
         with pytest.raises(config.ConfigError, match="BUDGIE_REVIEW_CUTOFF"):
             config.load({"BUDGIE_REVIEW_CUTOFF": value})
+
+
+def test_only_the_synthetic_profile_takes_a_chosen_date() -> None:
+    chosen = config.load({"BUDGIE_AS_OF": "2026-11-30"})
+    assert config.today(chosen) == date(2026, 11, 30)
+    assert config.load({"BUDGIE_AS_OF": ""}).as_of is None
+    with pytest.raises(config.ConfigError, match="YYYY-MM-DD"):
+        config.load({"BUDGIE_AS_OF": "last Monday"})
+    real = {"BUDGIE_PROFILE": "real", "BUDGIE_DATABASE_URL_REAL": "postgresql://example/real"}
+    assert config.load(real).as_of is None
+    with pytest.raises(config.ConfigError, match="real profile"):
+        config.load(real | {"BUDGIE_AS_OF": "2026-11-30"})

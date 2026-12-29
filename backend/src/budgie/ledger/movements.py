@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from budgie.model import Model
 
 from .chain import Gap, trace
-from .tables import Transaction
+from .tables import Import, Transaction
 
 
 class Resolution(Model):
@@ -104,6 +104,25 @@ def coverage(session: Session, account_id: int, as_of: date) -> Coverage:
         last=rows[-1].posted_date if rows else None,
         gaps=tuple(gaps),
     )
+
+
+def as_of(session: Session, account_id: int, today: date) -> date | None:
+    """The last time Budgie got the owner's data, or None before the first export.
+
+    Only an export that reaches a newer day moves it (decision 145), so uploading
+    an old file later cannot make the figures look fresher than they are.
+    """
+    received = session.scalar(
+        select(Import.received_on)
+        .where(
+            Import.account_id == account_id,
+            Import.source == "csv",
+            Import.last_date.is_not(None),
+        )
+        .order_by(Import.last_date.desc(), Import.received_on)
+        .limit(1)
+    )
+    return min(received, today) if received else None
 
 
 class DailyTotal(Model):

@@ -21,3 +21,10 @@ __pycache__/
 # Local, single-use eval state and individual case results
 /backend/.baseline/
 /backend/.eval-results/
+
+# The web app: packages and the build
+/web/node_modules/
+/web/generator/node_modules/
+/web/dist/
+/web/generator/api.json
+/web/generator/types.ts

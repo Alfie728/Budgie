@@ -1,32 +1,44 @@
 # Budgie
 
-A personal finance agent for one person running their own copy. It reads the two files a bank gives you, the NetBank export and the statement PDF, and answers questions about your money.
+A personal finance agent for one person running their own copy. It reads the two files a bank gives you, the NetBank export and the statement PDF, and shows where your money went and what is safe to spend.
 
-Budgie is being built in milestones. The importer and the categorisation step are available. The full design is in [`docs/design.md`](docs/design.md), and its words are defined in [`GLOSSARY.md`](GLOSSARY.md).
+Budgie is being built in milestones. The importer, the categorisation step and a web app with your cycles, budget table and transactions are available. Chat is next. The full design is in [`docs/design.md`](docs/design.md), and its words are defined in [`GLOSSARY.md`](GLOSSARY.md).
 
 ## You need
 
 - [Docker](https://docs.docker.com/get-docker/), running
 - [`uv`](https://docs.astral.sh/uv/), which installs Python 3.13 for you
+- [Node](https://nodejs.org) 26 and [`pnpm`](https://pnpm.io/installation), for the web app
 - `make`
 - `pdftotext`, from `poppler` (Homebrew) or `poppler-utils` (apt)
 
 ## Start
 
 ```sh
-make dev
+make demo
 ```
 
-This starts Postgres 17 in Docker on port 5433 and runs the migrations on the synthetic database. Run it again at any time: a migration that has already run is skipped.
+This starts Postgres 17 in Docker on port 5433, loads a made-up person with a confirmed budget, and opens the app at <http://localhost:8000>. It needs no keys and sends nothing anywhere. The person's history ends on 30 November 2026, so the demo runs as if today were 25 November 2026.
+
+| Command | Effect |
+|---|---|
+| `make demo PERSONA=monthly RESET=1` | Empty the synthetic database and load another person: `weekly`, `fortnightly` (the default) or `monthly`. Without `RESET=1`, a database that already holds transactions is left alone. |
+| `make demo AS_OF=2026-11-30` | Choose the date. The real profile refuses one. |
+| `make dev` | Run the app at <http://localhost:5173> on whatever is in the synthetic database, reloading as you edit. It uses today's date unless you add `AS_OF`. |
+| `make dev PROFILE=real` | The same, on your own database |
+| `make migrate` | Run the migrations and nothing else. One that has already run is skipped. |
+
+Two checkouts can run at once if each has its own `PORT` and `WEB_PORT`. They share one synthetic database, so give one of them its own `BUDGIE_DATABASE_URL_SYNTHETIC`.
 
 ## Test
 
 ```sh
-make test   # every test, against a real Postgres
-make lint   # ruff and mypy
+make test   # every test: the backend on a real Postgres, the web app, and a few in a browser
+make lint   # ruff, mypy and pyright, then the web lint, format, type and generated type checks
+make types  # regenerate web/src/api/types.ts after changing the API
 ```
 
-`make test` starts Postgres if it is not running. GitHub runs the same checks on every push.
+`make test` starts Postgres if it is not running, and downloads the browser the first time. GitHub runs the same checks on every push.
 
 ## Categorisation evals
 
@@ -154,7 +166,7 @@ The tables are SQLAlchemy mapped classes, and the migrations are Alembic's, in `
 uv run alembic revision --autogenerate --rev-id 0003_<name> -m "<what it adds>"
 ```
 
-Read the draft and correct it by hand, then run `make dev`. A test fails if the migrations and the mapped classes still differ.
+Read the draft and correct it by hand, then run `make migrate`. A test fails if the migrations and the mapped classes still differ.
 
 ## Try it with synthetic data
 
@@ -195,7 +207,7 @@ A statement adds the purchase date and the raw description to transactions alrea
 
 ## Categorise an imported history
 
-Run `make dev` to upgrade an existing synthetic database. After an import or a late statement, run `make categorise`. It applies saved corrections, bank rules and merchant lookups locally. It prints pending transaction and failed batch counts. An unresolved debit counts as Uncategorised spending.
+Run `make migrate` to upgrade an existing synthetic database. After an import or a late statement, run `make categorise`. It applies saved corrections, bank rules and merchant lookups locally. It prints pending transaction and failed batch counts. An unresolved debit counts as Uncategorised spending.
 
 Budgie queues an answer for review when its confidence falls below `BUDGIE_REVIEW_CUTOFF` (decision 134). The cutoff is 0.5, chosen on the development trials and frozen for the first baseline. At that setting, a score of 0.49 goes to review and 0.5 clears the cutoff. Both spending categories count in totals. After changing the cutoff, run `make categorise` to recheck saved scores locally. Migration `0005_confidence` maps low, medium and high to 0, 0.5 and 1 to preserve the original review split.
 

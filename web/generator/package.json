@@ -1,0 +1,12 @@
+{
+  "name": "budgie-type-generator",
+  "private": true,
+  "description": "openapi-typescript needs TypeScript 5, and the app is on 7 (decision 89).",
+  "scripts": {
+    "generate": "openapi-typescript"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

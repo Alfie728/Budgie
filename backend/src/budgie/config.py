@@ -8,7 +8,9 @@ not set, and the real profile refuses to start without its address.
 
 import os
 from collections.abc import Mapping
+from datetime import date, datetime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import (
@@ -50,6 +52,8 @@ class Settings(BaseSettings):
     owner_name: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_NAME")
     owner_address: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_ADDRESS")
     profile: Profile = Field("synthetic", validation_alias="BUDGIE_PROFILE")
+    # The chosen date, on the synthetic profile only (decision 145).
+    as_of: date | None = Field(None, strict=False, validation_alias="BUDGIE_AS_OF")
     review_cutoff: float = Field(0.5, ge=0, le=1, validation_alias="BUDGIE_REVIEW_CUTOFF")
     database_url_synthetic: SecretStr = Field(
         SecretStr(f"{_COMPOSE_SERVER}/budgie_synthetic"),
@@ -93,6 +97,8 @@ def load(environ: Mapping[str, str] = os.environ) -> Settings:
         fields = {problem["loc"] for problem in error.errors()}
         if ("BUDGIE_REVIEW_CUTOFF",) in fields:
             raise ConfigError("BUDGIE_REVIEW_CUTOFF must be a number from 0 to 1.") from None
+        if ("BUDGIE_AS_OF",) in fields:
+            raise ConfigError("BUDGIE_AS_OF must be a date, as YYYY-MM-DD.") from None
         if ("BUDGIE_PROFILE",) not in fields:
             raise
         profile = values["BUDGIE_PROFILE"]
@@ -104,7 +110,14 @@ def load(environ: Mapping[str, str] = os.environ) -> Settings:
             "The real profile needs BUDGIE_DATABASE_URL_REAL. It has no default, "
             "so that reaching real data takes two deliberate steps."
         )
+    if settings.profile == "real" and settings.as_of is not None:
+        raise ConfigError("The real profile always uses today's date, so BUDGIE_AS_OF must be off.")
     return settings
+
+
+def today(settings: Settings) -> date:
+    """The one place Budgie reads the clock. Only the command line and the API call it."""
+    return settings.as_of or datetime.now(ZoneInfo("Australia/Sydney")).date()
 
 
 class _Environment(EnvSettingsSource):

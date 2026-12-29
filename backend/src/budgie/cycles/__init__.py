@@ -3,7 +3,7 @@
 from datetime import date
 
 from pydantic import NonNegativeInt
-from sqlalchemy import BigInteger, ForeignKey, ForeignKeyConstraint, select
+from sqlalchemy import BigInteger, ForeignKey, ForeignKeyConstraint, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from budgie import accounts
@@ -94,6 +94,19 @@ def at(session: Session, account_id: int, day: date) -> Cycle:
 
 def previous(session: Session, account_id: int, cycle: Cycle) -> Cycle:
     return at(session, account_id, cycle.start - DAY)
+
+
+def since_first(session: Session, account_id: int, through: date) -> list[Cycle]:
+    """Every budget cycle that has started by `through`, oldest first (decision 144)."""
+    start = session.scalar(
+        select(func.min(_Settings.effective)).where(_Settings.account_id == account_id)
+    )
+    found = []
+    while start and start <= through:
+        cycle = at(session, account_id, start)
+        found.append(cycle)
+        start = cycle.end
+    return found
 
 
 def preview(session: Session, account_id: int, as_of: date, settings: Settings) -> Cycle:

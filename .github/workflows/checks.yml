@@ -33,6 +33,16 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
 
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
       - name: Install the backend
         run: uv sync --locked
         working-directory: backend
@@ -40,6 +50,16 @@ jobs:
       - name: Lint and type checks
         run: make lint
 
-      - name: Tests
-        run: uv run pytest
+      - name: Backend tests
+        run: uv run pytest --ignore tests/browser
         working-directory: backend
+
+      - name: Web tests
+        run: make test-web
+
+      - name: Browser tests
+        run: |
+          make web
+          cd backend
+          uv run playwright install --with-deps chromium
+          uv run pytest tests/browser
