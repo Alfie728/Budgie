@@ -12,8 +12,8 @@ import { cn, useWide } from "@/lib/utils";
 import { Button } from "./ui/button";
 
 /**
- * Hides a side column from inside it, or brings it back from the money's header. Only one of the
- * two is on screen, at the edge the column opens from.
+ * Shows or hides a side column. It is one button, fixed to the column's edge: just inside the column
+ * when that is open, and just outside when it is hidden. So the column pushes it along as it slides.
  */
 export function ColumnToggle({
   side,
@@ -25,14 +25,23 @@ export function ColumnToggle({
   onToggle: () => void;
 }) {
   const label = `${open ? "Hide" : "Show"} ${side}`;
-  const Icon = side === "threads" ? PanelLeft : PanelRight;
+  const threads = side === "threads";
+  const Icon = threads ? PanelLeft : PanelRight;
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <Button
-            id={toggleId(side, open)}
-            className={open ? undefined : "arrive"}
+            id={`${side}-toggle`}
+            className={cn(
+              "toggle absolute",
+              threads ? "left-3" : "right-3",
+              // Its own width, then the gap on each side of the edge.
+              open &&
+                (threads
+                  ? "-translate-x-[calc(100%+1.25rem)]"
+                  : "translate-x-[calc(100%+1.25rem)]"),
+            )}
             variant="quiet"
             size="icon"
             aria-label={label}
@@ -53,10 +62,6 @@ export function ColumnToggle({
   );
 }
 
-export function toggleId(side: Side, open: boolean): string {
-  return `${open ? "hide" : "show"}-${side}`;
-}
-
 export function Brand({ className }: { className?: string }) {
   return (
     <Link
@@ -69,14 +74,14 @@ export function Brand({ className }: { className?: string }) {
       )}
     >
       <img src="/budgie.svg" alt="" className="size-7" />
-      <span className="max-[24rem]:sr-only lg:@max-[47rem]:sr-only">Budgie</span>
+      <span className="max-[24rem]:sr-only">Budgie</span>
     </Link>
   );
 }
 
 export function TopBar({ children }: { children?: ReactNode }) {
   return (
-    <header className="@container relative flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:px-3">
+    <header className="relative flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:px-3">
       {children}
     </header>
   );
@@ -91,7 +96,7 @@ export function Tabs({ thread, view }: { thread: string; view: PanelView | null 
   // Setup has no cycle of its own, so its links lead back to this one.
   const key = view ? thread : "current";
   const nav = useRef<HTMLElement>(null);
-  useGlide(nav, "left");
+  useGlide(nav);
   const page = (name: string, value: PanelView["page"]) => (
     <Link
       to="/t/$key"
@@ -120,45 +125,24 @@ const item =
   "flex min-h-10 items-center justify-between gap-6 rounded-xs px-3 outline-none data-highlighted:bg-bubble aria-[current=page]:font-semibold pointer-coarse:min-h-11";
 
 /**
- * The dates on screen, and the arrows to the ones beside them. With the threads out of sight, the
- * dates open a list of them.
+ * A phone has no room for the threads, so the dates open a list of them. The arrows go to the cycles
+ * beside this one.
  */
 export function CyclePicker({
   data,
   cycles,
   page,
-  listed,
   onStep,
 }: {
   /** The dates on screen, or undefined while they load and on Setup. */
   data: PanelPeriod | undefined;
   cycles: Sidebar["cycles"];
   page: PanelView["page"] | null;
-  listed: boolean;
   onStep: (cycle: string) => void;
 }) {
-  const wide = useWide();
-  const picker = useRef<HTMLDivElement>(null);
-  useGlide(picker, "right");
   const { previous, next } = data ?? {};
-  const dates = data && period(data.start, data.end, wide);
-  // The year goes when the other columns leave the money little room.
-  const label = !dates ? (
-    page ? (
-      "Choose a cycle"
-    ) : (
-      "Setup"
-    )
-  ) : wide ? (
-    <span>
-      {dates.slice(0, -4)}
-      <span className="@max-[47rem]:hidden">{dates.slice(-4)}</span>
-    </span>
-  ) : (
-    dates
-  );
   return (
-    <div ref={picker} className="flex items-center">
+    <div className="flex items-center">
       {data && (
         <Button
           variant="quiet"
@@ -171,68 +155,94 @@ export function CyclePicker({
           <ChevronLeft className="size-5" aria-hidden />
         </Button>
       )}
-      {listed ? (
-        <Menu>
-          <MenuTrigger className="flex min-h-10 items-center gap-1.5 rounded-xs px-2 font-semibold whitespace-nowrap hover:bg-pick data-open:bg-pick pointer-coarse:min-h-11">
-            {label}
-            <ChevronDown className="size-4" aria-hidden />
-          </MenuTrigger>
-          <MenuContent
-            align="end"
-            sideOffset={6}
-            className="max-h-(--available-height) min-w-60 overflow-y-auto rounded-xs border border-edge bg-card p-1 text-ink shadow-2xl transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0"
-          >
-            {cycles.map((cycle) => (
-              <MenuItem
-                key={cycle.key}
-                className={item}
-                label={period(cycle.start, cycle.end)}
-                render={
-                  <Link
-                    to="/t/$key"
-                    params={{ key: cycle.key }}
-                    search={page === "transactions" ? { panel: page } : {}}
-                    activeProps={{}}
-                    aria-current={cycle.start === data?.start ? "page" : undefined}
-                  />
-                }
-              >
-                {period(cycle.start, cycle.end)}
-                {cycle.status === "current" && (
-                  <span className="text-sm font-normal text-soft">This cycle</span>
-                )}
-              </MenuItem>
-            ))}
-            {cycles.length > 0 && <MenuSeparator className="my-1 h-px bg-line" />}
+      <Menu>
+        <MenuTrigger className="flex min-h-10 items-center gap-1.5 rounded-xs px-2 font-semibold whitespace-nowrap hover:bg-pick data-open:bg-pick pointer-coarse:min-h-11">
+          {data ? period(data.start, data.end) : page ? "Choose a cycle" : "Setup"}
+          <ChevronDown className="size-4" aria-hidden />
+        </MenuTrigger>
+        <MenuContent
+          align="end"
+          sideOffset={6}
+          className="max-h-(--available-height) min-w-60 overflow-y-auto rounded-xs border border-edge bg-card p-1 text-ink shadow-2xl transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0"
+        >
+          {cycles.map((cycle) => (
             <MenuItem
+              key={cycle.key}
               className={item}
+              label={period(cycle.start, cycle.end)}
               render={
                 <Link
                   to="/t/$key"
-                  params={{ key: "setup" }}
-                  search={{}}
+                  params={{ key: cycle.key }}
+                  search={page === "transactions" ? { panel: page } : {}}
                   activeProps={{}}
-                  aria-current={page ? undefined : "page"}
+                  aria-current={cycle.start === data?.start ? "page" : undefined}
                 />
               }
             >
-              Setup
+              {period(cycle.start, cycle.end)}
+              {cycle.status === "current" && (
+                <span className="text-sm font-normal text-soft">This cycle</span>
+              )}
             </MenuItem>
-          </MenuContent>
-        </Menu>
-      ) : (
-        data && <span className="px-2 font-semibold whitespace-nowrap">{label}</span>
-      )}
-      {data && (wide || next) && (
-        <Button
-          variant="quiet"
-          size="icon"
-          aria-label="Later cycle"
-          disabled={!next}
-          focusableWhenDisabled
-          onClick={() => next && onStep(next)}
-        >
+          ))}
+          {cycles.length > 0 && <MenuSeparator className="my-1 h-px bg-line" />}
+          <MenuItem
+            className={item}
+            render={
+              <Link
+                to="/t/$key"
+                params={{ key: "setup" }}
+                search={{}}
+                activeProps={{}}
+                aria-current={page ? undefined : "page"}
+              />
+            }
+          >
+            Setup
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      {data && next && (
+        <Button variant="quiet" size="icon" aria-label="Later cycle" onClick={() => onStep(next)}>
           <ChevronRight className="size-5" aria-hidden />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The way to cycles that have no thread, which are those before the first budget. The threads lead
+ * to the rest, so this shows only where they stop.
+ */
+export function OlderCycles({
+  data,
+  cycles,
+  onStep,
+}: {
+  data: PanelPeriod;
+  cycles: Sidebar["cycles"];
+  onStep: (cycle: string) => void;
+}) {
+  const { previous, next } = data;
+  const listed = (start: string | null) => cycles.some((cycle) => cycle.start === start);
+  const older = !listed(data.start);
+  if (!older && (!previous || listed(previous))) return null;
+  return (
+    <div className="mt-8 flex justify-between gap-3">
+      <Button
+        disabled={!previous}
+        focusableWhenDisabled
+        onClick={() => previous && onStep(previous)}
+      >
+        <ChevronLeft className="size-4" aria-hidden />
+        Earlier cycle
+      </Button>
+      {older && next && (
+        <Button onClick={() => onStep(next)}>
+          Later cycle
+          <ChevronRight className="size-4" aria-hidden />
         </Button>
       )}
     </div>

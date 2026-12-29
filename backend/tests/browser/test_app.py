@@ -105,8 +105,8 @@ def test_a_link_opens_cold_and_survives_a_refresh(
     assert [b["x"] for b in lefts if b] == sorted({b["x"] for b in lefts if b})
     assert len([b for b in lefts if b]) == 3
     # Hiding both gives their room to the money, and a refresh keeps them hidden.
-    threads.get_by_role("button", name="Hide threads").click()
-    chat.get_by_role("button", name="Hide chat").click()
+    wide.get_by_role("button", name="Hide threads").click()
+    wide.get_by_role("button", name="Hide chat").click()
     for _ in range(2):
         expect(wide.get_by_role("heading", name="Transactions")).to_be_visible()
         expect(threads).to_have_count(0)
@@ -173,6 +173,11 @@ def test_a_column_slides_and_can_be_turned_round(wide: Page, address: str, side:
     hide.click()
     wide.wait_for_timeout(150)
     assert column.evaluate(part)
+    # The column's edge carries its button along, from just inside it to just outside.
+    box, button = column.bounding_box(), show.bounding_box()
+    assert box and button
+    edge = box["x"] + box["width"] if side == "threads" else box["x"]
+    assert abs(button["x"] + button["width"] / 2 - edge) < 50
     show.click()
     expect(column).to_have_js_property("offsetWidth", full)
     hide.click()
@@ -217,7 +222,9 @@ def test_the_dates_work_from_the_keyboard(wide: Page, address: str) -> None:
     wide.goto(f"{address}/t/current")
     wide.get_by_role("button", name="Hide threads").press("Enter")
     expect(wide.get_by_role("button", name="Show threads")).to_be_focused()
-    dates = wide.get_by_role("button", name="20 Nov – 3 Dec 2026")
+    # Too narrow for the threads, so the dates open a list of them.
+    wide.set_viewport_size({"width": 800, "height": 900})
+    dates = wide.get_by_role("button", name="20 Nov – 3 Dec")
     dates.focus()
     wide.keyboard.press("Enter")
     expect(wide.get_by_role("menuitem", name="20 Nov – 3 Dec")).to_be_focused()

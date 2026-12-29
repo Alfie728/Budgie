@@ -77,7 +77,10 @@
       flex-basis: 0 !important;
     }
   }
-  /* What the money's menu gains when a column hides waits for it to move out of the way. */
+  .toggle {
+    transition: translate calc(var(--slide-ms) * 1ms) var(--slide-ease) !important;
+  }
+  /* The name moves to the money's menu when the threads hide. It waits for them to move away. */
   @media (prefers-reduced-motion: no-preference) {
     [data-sliding] .arrive {
       transition: opacity calc(var(--slide-ms) * 0.6ms) ease-out calc(var(--slide-ms) * 0.4ms) !important;

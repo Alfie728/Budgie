@@ -13,7 +13,7 @@ import { Failed, Loading } from "./notice";
 import { Overview } from "./overview";
 import { Setup } from "./setup";
 import { Threads } from "./threads";
-import { Brand, ColumnToggle, CyclePicker, Tabs, toggleId, TopBar } from "./top-bar";
+import { Brand, ColumnToggle, CyclePicker, OlderCycles, Tabs, TopBar } from "./top-bar";
 import { Transactions } from "./transactions";
 import { Button } from "./ui/button";
 import { Sheet } from "./ui/sheet";
@@ -96,17 +96,7 @@ export function ThreadPage() {
   // On a wide screen, a link to an item shows the chat even if it was hidden.
   const chatShown = wide && (chatChosen || search.item !== undefined);
   const threadsShown = wide && threadsOpen;
-  // The two buttons for a side are in different places, so focus goes from one to the other.
-  const pressed = useRef<string | null>(null);
-  useEffect(() => {
-    const other = pressed.current && document.getElementById(pressed.current);
-    if (!other) return;
-    // It may still be sliding in from beyond the edge of the window.
-    other.focus({ preventScroll: true });
-    pressed.current = null;
-  });
-  const show = (side: Side, open: boolean, focus = true) => {
-    if (focus) pressed.current = toggleId(side, open);
+  const show = (side: Side, open: boolean) => {
     if (side === "threads") return setThreadsOpen(open);
     setChatChosen(open);
     if (!open && search.item !== undefined) {
@@ -117,7 +107,11 @@ export function ThreadPage() {
     <>
       <Columns
         open={{ threads: threadsShown, chat: chatShown }}
-        onHide={(side, byKeyboard) => show(side, false, byKeyboard)}
+        onHide={(side, byKeyboard) => {
+          show(side, false);
+          // The edge that had the focus is going.
+          if (byKeyboard) document.getElementById(`${side}-toggle`)?.focus();
+        }}
         threads={
           wide && (
             <Threads
@@ -125,17 +119,13 @@ export function ThreadPage() {
               failed={threads.isError}
               thread={key}
               page={view?.page ?? null}
-              onHide={() => show("threads", false)}
             />
           )
         }
         chat={
           wide && (
             <aside aria-label="Chat" className="flex h-full flex-col bg-side">
-              <ChatHeading
-                cycle={ready ? thread?.cycle : undefined}
-                onHide={() => show("chat", false)}
-              />
+              <ChatHeading cycle={ready ? thread?.cycle : undefined} />
               <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
                 {ready && <Chat thread={key} linked={search.item} />}
               </div>
@@ -144,20 +134,19 @@ export function ThreadPage() {
         }
       >
         <TopBar>
-          {wide && !threadsShown && (
-            <ColumnToggle side="threads" open={false} onToggle={() => show("threads", true)} />
+          {wide && (
+            <ColumnToggle
+              side="threads"
+              open={threadsShown}
+              onToggle={() => show("threads", !threadsShown)}
+            />
           )}
-          {!threadsShown && <Brand className="mr-auto lg:mr-4 lg:ml-1 lg:@max-[40rem]:hidden" />}
+          {!threadsShown && <Brand className="mr-auto lg:mr-4 lg:ml-12" />}
           {wide && tabs}
-          <CyclePicker
-            data={data}
-            cycles={cycles}
-            page={view?.page ?? null}
-            listed={!threadsShown}
-            onStep={step}
-          />
-          {wide && !chatShown && (
-            <ColumnToggle side="chat" open={false} onToggle={() => show("chat", true)} />
+          {wide ? (
+            <ColumnToggle side="chat" open={chatShown} onToggle={() => show("chat", !chatShown)} />
+          ) : (
+            <CyclePicker data={data} cycles={cycles} page={view?.page ?? null} onStep={step} />
           )}
         </TopBar>
         <main
@@ -177,6 +166,9 @@ export function ThreadPage() {
             <Overview cycle={cycle} tabs={phoneTabs} />
           ) : (
             <Transactions cycle={cycle} tabs={phoneTabs} />
+          )}
+          {wide && data && (known || threads.isError) && (
+            <OlderCycles data={data} cycles={cycles} onStep={step} />
           )}
         </main>
       </Columns>
@@ -216,22 +208,15 @@ export function ThreadPage() {
   );
 }
 
-function ChatHeading({
-  cycle,
-  onHide,
-}: {
-  cycle: { start: string; end: string } | null | undefined;
-  onHide: () => void;
-}) {
+function ChatHeading({ cycle }: { cycle: { start: string; end: string } | null | undefined }) {
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between border-b border-line pr-2 pl-5">
+    <header className="flex h-16 shrink-0 items-center border-b border-line pr-5 pl-14">
       <div className="min-w-0 leading-tight">
         <h2 className="font-semibold">Chat</h2>
         <p className="truncate text-sm text-soft">
           {cycle === undefined ? " " : cycle ? period(cycle.start, cycle.end, true) : "Setup"}
         </p>
       </div>
-      <ColumnToggle side="chat" open onToggle={onHide} />
     </header>
   );
 }

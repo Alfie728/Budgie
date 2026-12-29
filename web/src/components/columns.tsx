@@ -1,6 +1,6 @@
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { fitColumns, readWidths, saveWidths, type Side, type Widths } from "@/lib/columns";
+import { fitColumns, MONEY, readWidths, saveWidths, type Side, type Widths } from "@/lib/columns";
 import { cn, useRoom } from "@/lib/utils";
 
 /**
@@ -26,7 +26,7 @@ export function Columns({
   const [chosen, setChosen] = useState(readWidths);
   // The widths while an edge is moving. Zero is a column about to be hidden.
   const [moving, setMoving] = useState<Widths | null>(null);
-  const { money, widths, limits } = fitColumns(chosen, open, room);
+  const { widths, limits } = fitColumns(chosen, open, room);
 
   // What was open when the columns last stood still. A hidden column stays until it has slid away.
   const [still, setStill] = useState(open);
@@ -119,8 +119,9 @@ export function Columns({
       <ResizablePanel
         key="money"
         id="money-column"
-        minSize={`${money}rem`}
-        className="flex basis-0! flex-col"
+        minSize={`${MONEY}rem`}
+        // Above the columns beside it, because their buttons are in its header.
+        className="relative flex basis-0! flex-col lg:z-1"
       >
         {children}
       </ResizablePanel>

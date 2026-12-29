@@ -4,6 +4,8 @@ export type Side = keyof Widths;
 
 const LIMITS = { threads: { min: 11, max: 20 }, chat: { min: 18, max: 40 } };
 const USUAL: Widths = { threads: 12.5, chat: 24 };
+/** The least the money can have. */
+export const MONEY = 30;
 const KEY = "budgie:widths";
 
 /** The widths last chosen by dragging. The browser remembers them. */
@@ -27,20 +29,17 @@ export function saveWidths(widths: Widths): void {
  * own header, so in a narrow window the chat gives way first, then the threads.
  */
 export function fitColumns(chosen: Widths, open: Record<Side, boolean>, room: number) {
-  // With the threads hidden, the money's header also has their button.
-  const money = open.threads ? 30 : 36;
   const wanted = (side: Side) =>
     open[side] ? Math.min(Math.max(chosen[side], LIMITS[side].min), LIMITS[side].max) : 0;
   const give = (side: Side, taken: number) =>
-    open[side] ? Math.max(LIMITS[side].min, Math.min(wanted(side), room - money - taken)) : 0;
+    open[side] ? Math.max(LIMITS[side].min, Math.min(wanted(side), room - MONEY - taken)) : 0;
   const chat = give("chat", wanted("threads"));
   const threads = give("threads", chat);
   const limits = (side: Side, taken: number) => ({
     min: LIMITS[side].min,
-    max: Math.max(LIMITS[side].min, Math.min(LIMITS[side].max, room - money - taken)),
+    max: Math.max(LIMITS[side].min, Math.min(LIMITS[side].max, room - MONEY - taken)),
   });
   return {
-    money,
     widths: { threads, chat },
     limits: { threads: limits("threads", chat), chat: limits("chat", threads) },
   };

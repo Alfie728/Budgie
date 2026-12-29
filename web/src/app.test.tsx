@@ -217,7 +217,9 @@ describe("moving around", () => {
     replies["/api/threads/2026-11-06"] = { key: "2026-11-06", cycle: past, items: [] };
     replies["/api/panel/transactions/2026-11-06"] = { ...transactions, ...past, rows: [] };
     const history = open("/t/2026-11-20?panel=transactions");
-    await userEvent.click(await screen.findByRole("button", { name: "Earlier cycle" }));
+    await userEvent.click(await screen.findByRole("link", { name: "6 Nov – 19 Nov" }));
+    // The threads lead to every cycle here, so nothing else has to.
+    expect(screen.queryByRole("button", { name: /cycle/ })).toBeNull();
     expect(await screen.findByText("Nothing has been said about this cycle yet.")).toBeVisible();
     expect(history.location.href).toBe("/t/2026-11-06?panel=transactions");
     await userEvent.click(screen.getByRole("link", { name: /20 Nov – 3 Dec/ }));
@@ -289,12 +291,10 @@ describe("the side columns", () => {
       "aria-current",
       "page",
     );
-    // Each open column has its own button to hide it.
-    const chat = screen.getByRole("complementary", { name: "Chat" });
-    await userEvent.click(within(threads).getByRole("button", { name: "Hide threads" }));
-    // The one that brings it back is outside, and takes the focus.
+    await userEvent.click(screen.getByRole("button", { name: "Hide threads" }));
+    // The same button brings it back, so it keeps the focus.
     expect(screen.getByRole("button", { name: "Show threads" })).toHaveFocus();
-    await userEvent.click(within(chat).getByRole("button", { name: "Hide chat" }));
+    await userEvent.click(screen.getByRole("button", { name: "Hide chat" }));
     expect(screen.getByRole("button", { name: "Show chat" })).toHaveFocus();
     await vi.waitFor(() => {
       expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
@@ -306,12 +306,9 @@ describe("the side columns", () => {
     expect(await screen.findByRole("heading", { name: "Safe to spend" })).toBeVisible();
     expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
-    // With the threads hidden, the dates open the same list.
-    await userEvent.click(screen.getByRole("button", { name: "20 Nov – 3 Dec 2026" }));
-    expect(await screen.findByRole("menuitem", { name: "Setup" })).toBeVisible();
-    await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Show threads" }));
     expect(screen.getByRole("button", { name: "Hide threads" })).toHaveFocus();
+    expect(await screen.findByRole("navigation", { name: "Threads" })).toBeVisible();
   });
 
   it("shows a hidden chat for a link to something in it", async () => {
@@ -340,7 +337,7 @@ describe("a failed refresh", () => {
     await vi.waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     await new Promise((done) => setTimeout(done, 50));
     expect(screen.getByText("$41.20 so far.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Earlier cycle" })).toBeVisible();
+    expect(screen.getByText(/Until payday, Friday 4 December/)).toBeVisible();
   });
 });
 

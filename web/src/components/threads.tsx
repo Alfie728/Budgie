@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { Sidebar } from "@/api/client";
 import { period } from "@/lib/format";
 import type { PanelView } from "@/lib/panel";
-import { Brand, ColumnToggle } from "./top-bar";
+import { Brand } from "./top-bar";
 
 const link =
   "flex min-h-10 flex-col justify-center rounded-xs px-3 py-1.5 hover:bg-pick aria-[current=page]:bg-pick aria-[current=page]:font-semibold pointer-coarse:min-h-11";
@@ -13,7 +13,6 @@ export function Threads({
   failed,
   thread,
   page,
-  onHide,
 }: {
   /** Undefined until they are known. */
   cycles: Sidebar["cycles"] | undefined;
@@ -21,7 +20,6 @@ export function Threads({
   thread: string;
   /** A thread opens on the page already open. */
   page: PanelView["page"] | null;
-  onHide: () => void;
 }) {
   const entry = (key: string) => ({
     params: { key },
@@ -31,9 +29,8 @@ export function Threads({
   });
   return (
     <nav aria-label="Threads" className="flex h-full flex-col">
-      <div className="flex h-16 shrink-0 items-center justify-between border-b border-line pr-2 pl-4">
+      <div className="flex h-16 shrink-0 items-center border-b border-line pr-14 pl-4">
         <Brand />
-        <ColumnToggle side="threads" open onToggle={onHide} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
         <Link to="/t/$key" search={{}} {...entry("setup")}>

@@ -2,16 +2,14 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /**
  * Something in a row jumps when a button beside it comes or goes. This starts it from where it was,
- * and slides it to its new place in time with the columns. `edge` is the end of the row it keeps to.
+ * and slides it to its new place in time with the columns.
  */
-export function useGlide(ref: RefObject<HTMLElement | null>, edge: "left" | "right"): void {
+export function useGlide(ref: RefObject<HTMLElement | null>): void {
   const last = useRef<number | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    const row = el?.offsetParent;
-    if (!el || !row) return;
-    const place =
-      edge === "left" ? el.offsetLeft : el.offsetLeft + el.offsetWidth - row.clientWidth;
+    if (!el) return;
+    const place = el.offsetLeft;
     const jump = last.current === null ? 0 : last.current - place;
     last.current = place;
     if (Math.abs(jump) < 1 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
