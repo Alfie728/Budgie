@@ -96,7 +96,7 @@ function Answer({
       >
         {text}
       </p>
-      <div className="text-base leading-snug @xl:text-lg">
+      <div className="min-w-60 flex-1 text-base leading-snug text-balance @xl:text-lg">
         <h2 className="font-bold">{title}</h2>
         {children}
       </div>

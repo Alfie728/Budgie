@@ -1,5 +1,5 @@
 import { clsx, type ClassValue } from "clsx";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { twMerge } from "tailwind-merge";
 
 export function cn(...inputs: ClassValue[]): string {
@@ -11,12 +11,29 @@ const WIDE = "(min-width: 64rem)";
 
 /** Whether the chat sits beside the money, or slides over it as a sheet. */
 export function useWide(): boolean {
+  return useMedia(WIDE);
+}
+
+function useMedia(media: string): boolean {
   return useSyncExternalStore(
     (changed) => {
-      const query = window.matchMedia(WIDE);
+      const query = window.matchMedia(media);
       query.addEventListener("change", changed);
       return () => query.removeEventListener("change", changed);
     },
-    () => window.matchMedia(WIDE).matches,
+    () => window.matchMedia(media).matches,
   );
+}
+
+/** Whether a side column is open. The browser remembers a choice. Until there is one, `fits` decides. */
+export function useColumn(name: "threads" | "chat", fits: string) {
+  const roomy = useMedia(fits);
+  const key = `budgie:${name}`;
+  const [chosen, setChosen] = useState(() => localStorage.getItem(key));
+  const choose = (open: boolean) => {
+    const value = open ? "open" : "closed";
+    localStorage.setItem(key, value);
+    setChosen(value);
+  };
+  return [chosen ? chosen === "open" : roomy, choose] as const;
 }

@@ -148,7 +148,8 @@ Plus status, confirmed date and version. Editing a card creates a new version.
 
 | Area | Shows |
 |---|---|
-| Top menu | Overview, Transactions and Setup, then the dates on screen: arrows to the cycles beside them, and a list of every cycle since the first budget, newest first |
+| Top menu | Overview and Transactions, the dates on screen with arrows to the cycles beside them, and a button at each end to show or hide the side columns |
+| Left | The threads: a pinned Setup thread, then one per cycle, newest first |
 | Centre | The panel: that cycle's money. A card or link in the chat opens its detail here |
 | Right | The chat for that cycle |
 
@@ -590,7 +591,7 @@ Every streamed response is server-sent events of six types. The shapes are defin
 
 #### Layout
 
-- **Wide screen:** a menu across the top, the panel in the centre and the chat on the right (decision 164).
+- **Wide screen:** the threads on the left, the panel in the centre and the chat on the right, under a menu (decision 164). Either side can be hidden, and the browser remembers it. The threads start hidden on a screen under 1280 pixels wide. With them hidden, the dates in the menu open the same list.
 - **Phone:** the answer comes first, and the pages sit below it. The chat is a sheet that slides up over the money. A link to a chat item opens the sheet. A link that also names a page shows the page, with the chat one tap away.
 - **The dates move the whole page.** Choosing another cycle changes the money and the chat together. Dates before the first budget have no thread, so the chat stays where it was and names its own dates.
 - **Look:** dark blue, square corners and Archivo, a typeface served from the app itself. Dark only for now.
@@ -1387,12 +1388,12 @@ Designed on 2026-12-28. Budgie gets its web app. You can see each cycle against 
 
 #### What you see
 
-**Threads (decisions 144 and 149).** The menu has Setup, then a list with one thread for each cycle since the budget was first confirmed. Before that, chat happens in the Setup thread and uses dates such as "in November".
+**Threads (decisions 144 and 149).** The list has the pinned Setup thread, then one thread for each cycle since the budget was first confirmed. Before that, chat happens in the Setup thread and uses dates such as "in November".
 
 - **You can chat in any thread, old or new.** "What happened" means that thread's cycle. "What's left", "can I afford" and "before payday" always mean today. Every figure names its dates or says "today", and a line above the box of an old thread links to the current one.
 - **A new thread does not remember the old ones.** That arrives with cycle summaries in Milestone 5.
 
-**The panel has two pages.** On a wide screen the chat sits to its right. On a phone-sized screen the chat is a sheet over it (decision 164).
+**The panel has two pages.** On a wide screen it sits between the threads and the chat. On a phone-sized screen the chat is a sheet over it (decision 164).
 
 | Page | Shows |
 |---|---|
@@ -1856,7 +1857,7 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 161. **Milestone 3 is three tickets, and agents write all of it.** This is an exception to decision 104 for this milestone only, covering the agent, the tools and the eval logic. The owner approves paid runs, reviews the pull requests and marks the judge's mistakes. *Alternatives:* five smaller tickets; the owner writes the agent and tools by hand. *Why:* the owner's choice.
 162. **With no known payday, earlier cycles are calendar months, and the page says why.** This fills in decision 144. With a confirmed budget, earlier cycles count back from the first budget's own cycle. Without one, they count back from the largest regular pay found. *Alternatives:* show no earlier cycles until a payday is confirmed. *Why:* the owner's choice, in ticket #28. Someone with irregular income still sees "1–30 November: $1,840 spent" in place of nothing.
 163. **What is left is shown for the current cycle only, and a cycle newer than the data shows no figures.** A finished cycle keeps its budget table and savings. This applies decisions 145 and 149 to the Overview. Each import now stores the day it arrived, passed in by the caller, because the as-of date depends on it. A later export that ends on the same day counts as newer, since the days between were quiet. *Alternatives:* show what a finished cycle ended with; show the new cycle with nothing spent. *Why:* after an upload on 25 November, a cycle starting on 4 December has unknown spending, and $0 would read as none.
-164. **The money is the page, and the chat sits to its right.** This changes decisions 18 and 48. A menu across the top has Overview, Transactions, Setup and the dates. On a phone the money comes first and the chat slides up over it. The dates move the money and the chat together. *Alternatives:* keep the sidebar, chat and panel in three columns; keep the chat in the centre with a new look; let the arrows move the money alone. *Why:* the owner's choice, from mockups. The question asked most is what is safe to spend, and it was in the narrowest column. One set of dates for the page leaves no doubt which cycle a figure belongs to.
+164. **The money sits in the centre, with the threads on its left and the chat on its right. Either side can be hidden.** This changes decisions 18 and 48, which had the chat in the centre. A menu across the top has Overview, Transactions and the dates, and a button for each side. On a phone the money comes first, the chat slides up over it, and the dates open the list of threads. Choosing a thread or stepping the dates moves the money and the chat together. *Alternatives:* the chat in the centre and the panel on the right, as before; no threads column, with only the dates to choose a cycle; let the arrows move the money alone. *Why:* the owner's choice, first from mockups and then from the built page. The question asked most is what is safe to spend, and it was in the narrowest column. One set of dates for the page leaves no doubt which cycle a figure belongs to. Hiding a side gives its room to the money.
 165. **A highlight behind safe-to-spend means it needs attention, never that all is well.** Yellow means be careful: the cash check falls short, nothing is left, or less than half of what an even pace would leave. Coral means below zero. Words always say the same thing, because colour alone is not enough. *Alternatives:* a highlight on every figure, as before; a highlight only below zero; a fixed dollar limit. *Why:* the owner's choice. A mark that is always there says nothing. A pace fits any pay cycle and any income, where a dollar limit would need setting up. Half is a starting value.
 166. **Menus, dialogs and controls come from UI SDK (`@ui-sdk/react`), styled with Tailwind.** It replaces `radix-ui`. It handles keyboard use, focus and screen reader names, and brings no look of its own. Its agent bridge is not turned on, because that would let AI tools in the browser read the figures on screen. *Alternatives:* stay on Radix; copy styled shadcn/ui components. *Why:* the owner's choice. It is in beta, so the version is pinned exactly, and the app downloads about 50 KB more, 195 KB in place of 145, plus 14 KB for the phone sheet when it is first needed.
 

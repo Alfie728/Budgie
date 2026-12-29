@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
@@ -8,14 +9,54 @@ import { writePanel, type PanelView } from "@/lib/panel";
 import { useWide } from "@/lib/utils";
 import { Button } from "./ui/button";
 
-export function TopBar({ children }: { children?: ReactNode }) {
+/** Shows or hides a side column. */
+export function ColumnToggle({
+  name,
+  open,
+  onToggle,
+  children,
+}: {
+  name: "Threads" | "Chat";
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
   return (
-    <header className="flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:pr-5 lg:pl-10">
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="quiet"
+            size="icon"
+            aria-label={name}
+            aria-expanded={open}
+            aria-controls={open ? name.toLowerCase() : undefined}
+            onClick={onToggle}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent
+        side="bottom"
+        sideOffset={6}
+        className="rounded-xs border border-edge bg-card px-2.5 py-1.5 text-sm text-ink"
+      >
+        {open ? "Hide" : "Show"} {name.toLowerCase()}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function TopBar({ start, children }: { start?: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:px-3">
+      {start}
       <Link
         to="/t/$key"
         params={{ key: "current" }}
         search={{}}
-        className="mr-auto flex min-h-11 items-center gap-2 text-lg font-bold tracking-tight lg:mr-4"
+        className="mr-auto flex min-h-11 items-center gap-2 text-lg font-bold tracking-tight lg:mr-4 lg:ml-1"
       >
         <img src="/budgie.svg" alt="" className="size-7" />
         <span className="max-[24rem]:sr-only">Budgie</span>
@@ -52,18 +93,6 @@ export function Tabs({ thread, view }: { thread: string; view: PanelView | null 
     >
       {page("Overview", "overview")}
       {page("Transactions", "transactions")}
-      {wide && (
-        <Link
-          to="/t/$key"
-          params={{ key: "setup" }}
-          search={{}}
-          activeProps={{}}
-          aria-current={view ? undefined : "page"}
-          className={`${tab} aria-[current=page]:bg-pick`}
-        >
-          Setup
-        </Link>
-      )}
     </nav>
   );
 }
@@ -71,23 +100,27 @@ export function Tabs({ thread, view }: { thread: string; view: PanelView | null 
 const item =
   "flex min-h-10 items-center justify-between gap-6 rounded-xs px-3 outline-none data-highlighted:bg-bubble aria-[current=page]:font-semibold pointer-coarse:min-h-11";
 
-/** The dates on screen, the arrows to the ones beside them, and a list to jump further. */
+/**
+ * The dates on screen, and the arrows to the ones beside them. With the threads out of sight, the
+ * dates open a list of them.
+ */
 export function CyclePicker({
   data,
   cycles,
   page,
+  listed,
   onStep,
 }: {
   /** The dates on screen, or undefined while they load and on Setup. */
   data: PanelPeriod | undefined;
   cycles: Sidebar["cycles"];
   page: PanelView["page"] | null;
+  listed: boolean;
   onStep: (cycle: string) => void;
 }) {
   const wide = useWide();
   const { previous, next } = data ?? {};
   const label = data ? period(data.start, data.end, wide) : page ? "Choose a cycle" : "Setup";
-  const listed = cycles.length > 0 || !wide;
   return (
     <div className="flex items-center">
       {data && (
@@ -134,25 +167,21 @@ export function CyclePicker({
                 )}
               </MenuItem>
             ))}
-            {!wide && (
-              <>
-                {cycles.length > 0 && <MenuSeparator className="my-1 h-px bg-line" />}
-                <MenuItem
-                  className={item}
-                  render={
-                    <Link
-                      to="/t/$key"
-                      params={{ key: "setup" }}
-                      search={{}}
-                      activeProps={{}}
-                      aria-current={page ? undefined : "page"}
-                    />
-                  }
-                >
-                  Setup
-                </MenuItem>
-              </>
-            )}
+            {cycles.length > 0 && <MenuSeparator className="my-1 h-px bg-line" />}
+            <MenuItem
+              className={item}
+              render={
+                <Link
+                  to="/t/$key"
+                  params={{ key: "setup" }}
+                  search={{}}
+                  activeProps={{}}
+                  aria-current={page ? undefined : "page"}
+                />
+              }
+            >
+              Setup
+            </MenuItem>
           </MenuContent>
         </Menu>
       ) : (

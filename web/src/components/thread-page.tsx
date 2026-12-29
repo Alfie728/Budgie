@@ -1,16 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { MessageSquareText } from "lucide-react";
+import { MessageSquareText, PanelLeft, PanelRight } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { overviewQuery, threadQuery, threadsQuery, transactionsQuery } from "@/api/queries";
 import { period } from "@/lib/format";
 import { readPanel, writePanel, type PanelView } from "@/lib/panel";
-import { useWide } from "@/lib/utils";
+import { cn, useColumn, useWide } from "@/lib/utils";
 import { Chat } from "./chat";
 import { Failed, Loading } from "./notice";
 import { Overview } from "./overview";
 import { Setup } from "./setup";
-import { CyclePicker, Tabs, TopBar } from "./top-bar";
+import { Threads } from "./threads";
+import { ColumnToggle, CyclePicker, Tabs, TopBar } from "./top-bar";
 import { Transactions } from "./transactions";
 import { Button } from "./ui/button";
 import { Sheet } from "./ui/sheet";
@@ -23,10 +24,14 @@ export function ThreadPage() {
   const search = useSearch({ from: "/t/$key" });
   const navigate = useNavigate({ from: "/t/$key" });
   const wide = useWide();
+  // Below 80rem three columns squeeze the money, so the threads start hidden there.
+  const [threadsOpen, setThreadsOpen] = useColumn("threads", "(min-width: 80rem)");
+  const [chatChosen, setChatChosen] = useColumn("chat", "(min-width: 64rem)");
   const queries = useQueryClient();
   const main = useRef<HTMLElement>(null);
   const { data: thread, error, refetch } = useQuery(threadQuery(key));
-  const known = useQuery(threadsQuery).data?.cycles;
+  const threads = useQuery(threadsQuery);
+  const known = threads.data?.cycles;
   const cycles = known ?? [];
 
   // `current` is only a way in. The address then names the thread itself, so it can be kept.
@@ -86,14 +91,59 @@ export function ThreadPage() {
   const items = thread?.items.length ?? 0;
   // On a phone, a link to an item opens the chat. One that names a page too shows the page.
   const chatOpen = search.chat === "open" || (search.item !== undefined && !search.panel);
+  // On a wide screen, a link to an item shows the chat even if it was hidden.
+  const chatShown = wide && (chatChosen || search.item !== undefined);
+  const threadsShown = wide && threadsOpen;
+  const toggleChat = () => {
+    setChatChosen(!chatShown);
+    if (chatShown && search.item !== undefined) {
+      void navigate({ search: ({ panel }) => (panel ? { panel } : {}), replace: true });
+    }
+  };
   return (
     <>
-      <TopBar>
+      <TopBar
+        start={
+          wide && (
+            <ColumnToggle
+              name="Threads"
+              open={threadsShown}
+              onToggle={() => setThreadsOpen(!threadsShown)}
+            >
+              <PanelLeft className="size-5" aria-hidden />
+            </ColumnToggle>
+          )
+        }
+      >
         {wide && tabs}
-        <CyclePicker data={data} cycles={cycles} page={view?.page ?? null} onStep={step} />
+        <CyclePicker
+          data={data}
+          cycles={cycles}
+          page={view?.page ?? null}
+          listed={!threadsShown}
+          onStep={step}
+        />
+        {wide && (
+          <ColumnToggle name="Chat" open={chatShown} onToggle={toggleChat}>
+            <PanelRight className="size-5" aria-hidden />
+          </ColumnToggle>
+        )}
       </TopBar>
-      <div className="flex-1 lg:grid lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_26.25rem]">
-        <main ref={main} className="px-4 pt-5 pb-10 lg:min-h-0 lg:overflow-y-auto lg:px-10 lg:pt-7">
+      <div
+        className={cn(
+          "flex-1 lg:grid lg:min-h-0",
+          threadsShown && chatShown && "lg:grid-cols-[12.5rem_minmax(0,1fr)_24rem]",
+          threadsShown && !chatShown && "lg:grid-cols-[12.5rem_minmax(0,1fr)]",
+          !threadsShown && chatShown && "lg:grid-cols-[minmax(0,1fr)_24rem]",
+        )}
+      >
+        {threadsShown && (
+          <Threads cycles={known} failed={threads.isError} thread={key} page={view?.page ?? null} />
+        )}
+        <main
+          ref={main}
+          className="px-4 pt-5 pb-10 lg:min-h-0 lg:overflow-y-auto lg:px-10 lg:pt-7 [&>*]:mx-auto [&>*]:max-w-4xl"
+        >
           {missing ? (
             <div className="@container space-y-4">
               <h1 className="headline">This page can't be opened</h1>
@@ -109,8 +159,8 @@ export function ThreadPage() {
             <Transactions cycle={cycle} tabs={phoneTabs} />
           )}
         </main>
-        {wide && (
-          <aside aria-label="Chat" className="min-h-0 overflow-y-auto bg-side px-6 py-7">
+        {chatShown && (
+          <aside id="chat" aria-label="Chat" className="min-h-0 overflow-y-auto bg-side px-6 py-7">
             {ready && (
               <>
                 <ChatHeading cycle={thread?.cycle} />

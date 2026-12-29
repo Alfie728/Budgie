@@ -5,6 +5,7 @@ import { afterEach } from "vitest";
 afterEach(() => {
   cleanup();
   screenSize.wide = true;
+  localStorage.clear();
 });
 
 // jsdom has no layout, so tests run as a wide screen unless they say otherwise.

@@ -99,9 +99,21 @@ def test_a_link_opens_cold_and_survives_a_refresh(
         # The chat names its own dates, since a link can pair it with another cycle's money.
         expect(chat.get_by_text("6 Nov – 19 Nov 2026")).to_be_visible()
         wide.reload()
-    # The money, then the chat, side by side.
-    left, right = money.bounding_box(), chat.bounding_box()
-    assert left and right and left["x"] + left["width"] <= right["x"]
+    # The threads, the money and the chat, side by side.
+    threads = wide.get_by_role("navigation", name="Threads")
+    lefts = [box.bounding_box() for box in (threads, money, chat)]
+    assert [b["x"] for b in lefts if b] == sorted({b["x"] for b in lefts if b})
+    assert len([b for b in lefts if b]) == 3
+    # Hiding both gives their room to the money, and a refresh keeps them hidden.
+    wide.get_by_role("button", name="Threads").click()
+    wide.get_by_role("button", name="Chat").click()
+    for _ in range(2):
+        expect(wide.get_by_role("heading", name="Transactions")).to_be_visible()
+        expect(threads).to_have_count(0)
+        expect(chat).to_have_count(0)
+        box = money.bounding_box()
+        assert box and box["width"] == 1440
+        wide.reload()
 
 
 def line(page: Page, name: str) -> Locator:
@@ -133,6 +145,7 @@ def test_a_category_fix_moves_the_money_on_the_overview(wide: Page, address: str
 
 def test_the_dates_work_from_the_keyboard(wide: Page, address: str) -> None:
     wide.goto(f"{address}/t/current")
+    wide.get_by_role("button", name="Threads").press("Enter")
     dates = wide.get_by_role("button", name="20 Nov – 3 Dec 2026")
     dates.focus()
     wide.keyboard.press("Enter")

@@ -1,7 +1,7 @@
 /** The app from its address bar down, with only the network replaced. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -220,8 +220,7 @@ describe("moving around", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Earlier cycle" }));
     expect(await screen.findByText("Nothing has been said about this cycle yet.")).toBeVisible();
     expect(history.location.href).toBe("/t/2026-11-06?panel=transactions");
-    await userEvent.click(screen.getByRole("button", { name: "6 Nov – 19 Nov 2026" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /20 Nov – 3 Dec/ }));
+    await userEvent.click(screen.getByRole("link", { name: /20 Nov – 3 Dec/ }));
     expect(await screen.findByText("Sample Cafe")).toBeVisible();
     expect(history.location.pathname).toBe("/t/2026-11-20");
   });
@@ -282,7 +281,50 @@ describe("moving around", () => {
   });
 });
 
+describe("the side columns", () => {
+  it("hide and come back, and stay as they were left", async () => {
+    open("/t/2026-11-20");
+    const threads = await screen.findByRole("navigation", { name: "Threads" });
+    expect(await within(threads).findByRole("link", { name: /20 Nov – 3 Dec/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const toggle = screen.getByRole("button", { name: "Threads" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByRole("button", { name: "Chat" }));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
+
+    cleanup();
+    open("/t/2026-11-20");
+    expect(await screen.findByRole("heading", { name: "Safe to spend" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
+    // With the threads hidden, the dates open the same list.
+    await userEvent.click(screen.getByRole("button", { name: "20 Nov – 3 Dec 2026" }));
+    expect(await screen.findByRole("menuitem", { name: "Setup" })).toBeVisible();
+  });
+
+  it("shows a hidden chat for a link to something in it", async () => {
+    localStorage.setItem("budgie:chat", "closed");
+    const history = open("/t/2026-11-20?item=ti_2&panel=transactions");
+    expect(await screen.findByText("$41.20 so far.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Chat" }));
+    expect(screen.queryByText("$41.20 so far.")).toBeNull();
+    expect(history.location.href).toBe("/t/2026-11-20?panel=transactions");
+  });
+});
+
 describe("a failed refresh", () => {
+  it("says when the list of cycles cannot load, and still shows the money", async () => {
+    delete replies["/api/threads"];
+    open("/t/2026-11-20");
+    expect(await screen.findByText("Your cycles could not be loaded.")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Safe to spend" })).toBeVisible();
+  });
+
   it("keeps the chat and the dates on screen", async () => {
     open("/t/2026-11-20");
     expect(await screen.findByText("$41.20 so far.")).toBeVisible();
