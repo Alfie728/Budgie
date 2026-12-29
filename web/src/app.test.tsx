@@ -303,7 +303,9 @@ describe("the side columns", () => {
 
     cleanup();
     open("/t/2026-11-20");
-    expect(await screen.findByRole("heading", { name: "Safe to spend" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+    ).toBeVisible();
     expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Show threads" }));
@@ -326,7 +328,9 @@ describe("a failed refresh", () => {
     delete replies["/api/threads"];
     open("/t/2026-11-20");
     expect(await screen.findByText("Your cycles could not be loaded.")).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Safe to spend" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+    ).toBeVisible();
   });
 
   it("keeps the chat and the dates on screen", async () => {
@@ -347,7 +351,7 @@ describe("the Overview", () => {
   it("shows every figure with its dates", async () => {
     open("/t/2026-11-20");
     expect((await screen.findAllByText("$212.40"))[0]).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Safe to spend" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Left in your day-to-day budget" })).toBeVisible();
     expect(screen.getByText(/As of 25 Nov 2026\. Newest transaction 24 Nov\./)).toBeVisible();
     // Days left count from today, not from the last day with data.
     expect(screen.getByText("Until payday, Friday 4 December. 6 days left.")).toBeVisible();
@@ -384,6 +388,7 @@ describe("the Overview", () => {
     it("is absent on a good day", async () => {
       showWith({});
       expect(await figure("$212.40")).toHaveAttribute("data-mood", "fine");
+      expect(screen.getByRole("heading", { name: "Safe to spend" })).toBeVisible();
       expect(screen.queryByText(/Running low/)).toBeNull();
     });
 
@@ -406,15 +411,26 @@ describe("the Overview", () => {
     if (!cash) throw new Error("The sample has a projection");
     const cut = { slug: "groceries", speed: "now" as const, effective: "2026-11-26" };
 
+    it("does not call the figure safe when the account may not cover it", async () => {
+      open("/t/2026-11-20");
+      expect(
+        await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+      ).toBeVisible();
+      expect(screen.getByText("It may not all be safe to spend.")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "How this is worked out" }));
+      expect(screen.queryByText("Safe to spend")).toBeNull();
+      expect(screen.getAllByText("Left in your day-to-day budget")).toHaveLength(2);
+    });
+
     it("does not say the account falls short when it only dips under the buffer", async () => {
       open("/t/2026-11-20");
       expect(await screen.findByText("You may run low before payday")).toBeVisible();
       expect(
         screen.getByText(
-          "If you spend the rest of your budget, your account will be at $40.00 just before Fri 4 Dec. That is $60.00 under the $100.00 you like to keep.",
+          "After you spend the rest of your budget, your account would have $40.00 left just before Fri 4 Dec. That is $60.00 under your $100.00 minimum balance.",
         ),
       ).toBeVisible();
-      expect(screen.queryByText(/hold back/)).toBeNull();
+      expect(screen.queryByText(/less on/)).toBeNull();
     });
 
     it("says what to hold back, and what that leaves short", async () => {
@@ -434,11 +450,15 @@ describe("the Overview", () => {
         },
       } satisfies BudgetOverview;
       open("/t/2026-11-20");
-      expect(await screen.findByText("Your account can't cover this yet")).toBeVisible();
-      expect(screen.getByText(/If your bills go out and you spend the rest/)).toBeVisible();
+      expect(await screen.findByText("You may run out of money before payday")).toBeVisible();
       expect(
         screen.getByText(
-          "To get closer, hold back $72.10 from Groceries, and stop $14.95 of Rent or mortgage due 1 Dec. That still leaves you $112.95 short of it.",
+          /^After you pay your bills and spend the rest of your budget, your account would be \$100\.00 overdrawn/,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByText(
+          "To get closer, spend $72.10 less on Groceries, and stop the $14.95 Rent or mortgage payment due 1 Dec. You would still be $112.95 short.",
         ),
       ).toBeVisible();
     });
@@ -487,7 +507,7 @@ describe("the Overview", () => {
     open("/t/2026-11-20");
     expect(
       await screen.findByText(
-        "To get closer, hold back $30.00 from Groceries and $50.00 from Groceries after 3 Dec. That still leaves you $10.00 short of it.",
+        "To get closer, spend $30.00 less on Groceries and $50.00 less on Groceries after 3 Dec. You would still be $10.00 short.",
       ),
     ).toBeVisible();
   });
@@ -511,7 +531,9 @@ describe("the Overview", () => {
 
     it("stays hidden when the rows do not add up to safe to spend", async () => {
       open("/t/2026-11-20");
-      expect(await screen.findByRole("heading", { name: "Safe to spend" })).toBeVisible();
+      expect(
+        await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+      ).toBeVisible();
       await screen.findByRole("button", { name: "How this is worked out" });
       expect(screen.queryByRole("img", chart)).toBeNull();
     });

@@ -23,6 +23,11 @@ export function mood(data: BudgetOverview): Mood {
   return paceIsLow(data) ? "low" : "fine";
 }
 
+/** Whether the budget has money left that the account may not have, once bills and savings go out. */
+export function outrunsAccount(data: BudgetOverview): boolean {
+  return (data.safe_to_spend?.remaining ?? 0) > 0 && (data.cash?.gap ?? 0) > 0;
+}
+
 export function paceIsLow(data: BudgetOverview): boolean {
   const safe = data.safe_to_spend;
   if (!safe) return false;

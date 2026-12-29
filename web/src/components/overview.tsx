@@ -15,7 +15,15 @@ import {
   spokenDate,
   weekdayDate,
 } from "@/lib/format";
-import { dailyLine, daysLeft, dayToDayResult, mood, paceIsLow, type Mood } from "@/lib/spending";
+import {
+  dailyLine,
+  daysLeft,
+  dayToDayResult,
+  mood,
+  outrunsAccount,
+  paceIsLow,
+  type Mood,
+} from "@/lib/spending";
 import { cn } from "@/lib/utils";
 import { BudgetLines, SpendingLines } from "./budget-lines";
 import { Chart } from "./chart";
@@ -164,6 +172,11 @@ function lasts({ end, today, next_payday: payday }: BudgetOverview, over: boolea
   return `Until this cycle ends on ${spokenDate(addDays(end, -1))}. Payday is ${spokenDate(payday)}.`;
 }
 
+/** The figure comes from the budget, so it is only called safe when the account can cover it. */
+function figureName(data: BudgetOverview): string {
+  return outrunsAccount(data) ? "Left in your day-to-day budget" : "Safe to spend";
+}
+
 function SafeToSpend({
   data,
   safe,
@@ -177,13 +190,14 @@ function SafeToSpend({
     <div className="space-y-2">
       <Answer
         cents={Math.abs(safe.remaining)}
-        title={state === "over" ? "Over what you can spend" : "Safe to spend"}
+        title={state === "over" ? "Over what you can spend" : figureName(data)}
         state={state}
       >
         <p>{lasts(data, state === "over")}</p>
       </Answer>
       <AsOf data={data} />
-      {/* Never colour alone. A cash shortfall says so in its own notice. */}
+      {/* Never colour alone. */}
+      {outrunsAccount(data) && <p className="font-semibold">It may not all be safe to spend.</p>}
       {state === "low" && (safe.remaining === 0 || paceIsLow(data)) && (
         <p className="font-semibold">
           {safe.remaining === 0 ? "Nothing left" : "Running low"}
@@ -239,9 +253,9 @@ function CashWarning({
 }) {
   // What the projection takes off today's balance, so the reader knows what it assumes.
   const assumed = [
-    cash.charges > 0 && "your bills go out",
-    cash.saving > 0 && "you reach your savings target",
-    cash.flexible > 0 && "you spend the rest of your budget",
+    cash.charges > 0 && "pay your bills",
+    cash.saving > 0 && "reach your savings target",
+    cash.flexible > 0 && "spend the rest of your budget",
   ].filter((part) => part !== false);
   const names = new Map(data.lines.map((line) => [line.slug, line.name]));
   const held = new Map<string, number>();
@@ -257,31 +271,43 @@ function CashWarning({
       // It has been due since the last data arrived, so it is too late to stop.
       uncovered += cut.cents;
     } else {
-      skipped.push(`${money(cut.cents)} of ${name} due ${shortDate(cut.effective)}`);
+      skipped.push(`the ${money(cut.cents)} ${name} payment due ${shortDate(cut.effective)}`);
     }
   }
   const steps = [
     held.size > 0 &&
-      `hold back ${listed([...held].map(([name, cents]) => `${money(cents)} from ${name}`))}`,
+      `spend ${listed([...held].map(([name, cents]) => `${money(cents)} less on ${name}`))}`,
     skipped.length > 0 && `stop ${listed(skipped)}`,
   ].filter((step) => step !== false);
   return (
     <Notice
       tone="warn"
       title={
-        cash.balance < 0 ? "Your account can't cover this yet" : "You may run low before payday"
+        cash.balance < 0
+          ? "You may run out of money before payday"
+          : "You may run low before payday"
       }
     >
       <p>
-        {assumed.length > 0 ? `If ${listed(assumed)}, your` : "Your"} account will be at{" "}
-        {money(cash.balance)}
-        {data.next_payday && ` just before ${weekdayDate(data.next_payday)}`}. That is{" "}
-        {money(cash.gap)} under the {money(cash.buffer)} you like to keep.
+        {assumed.length > 0
+          ? `After you ${listed(assumed)}, your account would`
+          : "Your account will"}{" "}
+        {cash.balance < 0
+          ? `be ${money(-cash.balance)} overdrawn`
+          : `have ${money(cash.balance)} left`}
+        {data.next_payday && ` just before ${weekdayDate(data.next_payday)}`}.
+        {cash.buffer > 0 &&
+          ` That is ${money(cash.gap)} under your ${money(cash.buffer)} minimum balance.`}
       </p>
       {steps.length > 0 && (
         <p className="font-semibold text-ink">
-          {uncovered > 0 ? "To get closer" : "To stay above it"}, {steps.join(", and ")}.
-          {uncovered > 0 && ` That still leaves you ${money(uncovered)} short of it.`}
+          {uncovered > 0
+            ? "To get closer"
+            : cash.buffer > 0
+              ? "To keep your minimum balance"
+              : "To stay above zero"}
+          , {steps.join(", and ")}.
+          {uncovered > 0 && ` You would still be ${money(uncovered)} short.`}
         </p>
       )}
     </Notice>
@@ -304,7 +330,7 @@ function Working({
     ["Savings target", -safe.target],
     ["Fixed bills", -safe.fixed],
     ["Set aside for later bills", -safe.reserve],
-    ["Flexible spending so far", -safe.spent],
+    ["Day-to-day spending so far", -safe.spent],
   ];
   return (
     <div className="space-y-2">
@@ -333,7 +359,7 @@ function Working({
                 </div>
               ))}
             <div className="flex justify-between gap-4 border-t border-edge pt-1 font-semibold">
-              <dt>Safe to spend</dt>
+              <dt>{figureName(data)}</dt>
               <dd>{money(safe.remaining)}</dd>
             </div>
           </dl>
