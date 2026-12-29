@@ -10,7 +10,7 @@ from datetime import date
 
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
@@ -87,48 +87,77 @@ def test_a_link_opens_cold_and_survives_a_refresh(
     wide: Page, address: str, linked_item: str
 ) -> None:
     link = f"{address}/t/2026-11-06?item={linked_item}&panel=transactions%3A2026-10-23"
-    panel = wide.get_by_role("complementary", name="Your money")
+    money = wide.get_by_role("main")
+    chat = wide.get_by_role("complementary", name="Chat")
     wide.goto(link)
     for _ in range(2):
         expect(wide.locator(f"#{linked_item}")).to_be_in_viewport()
-        expect(wide.get_by_role("button", name="Transactions")).to_have_attribute(
-            "aria-pressed", "true"
+        expect(wide.get_by_role("link", name="Transactions")).to_have_attribute(
+            "aria-current", "page"
         )
-        expect(panel.get_by_role("heading", name="23 Oct – 5 Nov 2026")).to_be_visible()
+        expect(money.get_by_text("Finished cycle, 23 Oct – 5 Nov 2026")).to_be_visible()
+        # The chat names its own dates, since a link can pair it with another cycle's money.
+        expect(chat.get_by_text("6 Nov – 19 Nov 2026")).to_be_visible()
         wide.reload()
-    # Three columns, side by side.
-    boxes = [wide.get_by_role("navigation"), wide.get_by_role("main"), panel]
-    lefts = [box.bounding_box() for box in boxes]
-    assert [round(b["x"]) for b in lefts if b] == sorted({round(b["x"]) for b in lefts if b})
+    # The money, then the chat, side by side.
+    left, right = money.bounding_box(), chat.bounding_box()
+    assert left and right and left["x"] + left["width"] <= right["x"]
+
+
+def line(page: Page, name: str) -> Locator:
+    return page.get_by_role("listitem").filter(has=page.get_by_text(name, exact=True))
 
 
 def test_a_category_fix_moves_the_money_on_the_overview(wide: Page, address: str) -> None:
     wide.goto(f"{address}/t/current")
-    groceries = wide.get_by_role("row", name=re.compile("^Groceries"))
-    expect(groceries).to_contain_text("$94.64")
-    wide.get_by_role("button", name="Transactions").click()
-    wide.get_by_role("button", name=re.compile("now Groceries, for Example Grocer")).click()
-    wide.get_by_role("radio", name="Just this one").check()
+    expect(line(wide, "Groceries")).to_contain_text("$94.64 of $250.00")
+    # The daily line shows only when its last day equals safe to spend.
+    chart = wide.get_by_role("img", name="$426.33 at the end of 25 Nov")
+    expect(chart).to_be_visible()
+    wide.get_by_role("link", name="Transactions").click()
+    grocer = wide.get_by_role("button", name=re.compile("now Groceries, for Example Grocer"))
+    grocer.click()
+    wide.keyboard.press("Escape")
+    expect(wide.get_by_role("dialog")).to_have_count(0)
+    expect(grocer).to_be_focused()
+    grocer.click()
+    wide.get_by_role("radio", name="Just this one").click()
     wide.get_by_role("dialog").get_by_role("button", name="Eating out").click()
     expect(wide.get_by_role("dialog")).to_have_count(0)
-    wide.get_by_role("button", name="Overview").click()
-    expect(groceries).to_contain_text("$0.00")
+    wide.get_by_role("link", name="Overview").click()
+    expect(line(wide, "Groceries")).to_contain_text("$0.00 of $250.00")
     # $84.73 of eating out, and the $94.64 that moved.
-    expect(wide.get_by_role("row", name=re.compile("^Eating out"))).to_contain_text("$179.37")
+    expect(line(wide, "Eating out")).to_contain_text("$179.37 of $300.00")
+    expect(chart).to_be_visible()
 
 
-def test_a_phone_gets_a_drawer_and_a_sheet(phone: Page, address: str) -> None:
+def test_the_dates_work_from_the_keyboard(wide: Page, address: str) -> None:
+    wide.goto(f"{address}/t/current")
+    dates = wide.get_by_role("button", name="20 Nov – 3 Dec 2026")
+    dates.focus()
+    wide.keyboard.press("Enter")
+    expect(wide.get_by_role("menuitem", name="20 Nov – 3 Dec")).to_be_focused()
+    wide.keyboard.press("ArrowDown")
+    wide.keyboard.press("Enter")
+    expect(wide.get_by_text("Under your day-to-day budget")).to_be_visible()
+    expect(wide).to_have_url(re.compile("/t/2026-11-06$"))
+    wide.go_back()
+    expect(wide.get_by_role("heading", name="Safe to spend")).to_be_visible()
+
+
+def test_a_phone_puts_the_money_first_and_the_chat_over_it(phone: Page, address: str) -> None:
     phone.goto(f"{address}/t/current")
-    expect(phone.get_by_role("navigation")).to_have_count(0)
-    phone.get_by_role("button", name="Show threads").tap()
-    phone.get_by_role("dialog", name="Threads").get_by_role("link", name="6 Nov").tap()
-    expect(phone.get_by_role("heading", name="6 Nov – 19 Nov 2026")).to_be_visible()
-    phone.get_by_role("button", name="Overview").tap()
-    sheet = phone.get_by_role("dialog", name="Your money")
-    expect(sheet.get_by_role("table")).to_be_visible()
-    assert "panel=overview" in phone.url
+    expect(phone.get_by_role("heading", name="Safe to spend")).to_be_in_viewport()
     # Nothing is wider than the screen.
     assert phone.evaluate("document.documentElement.scrollWidth") == 390
-    sheet.get_by_role("button", name="Close").tap()
-    expect(sheet).to_have_count(0)
-    assert "panel" not in phone.url
+    phone.get_by_role("button", name="20 Nov – 3 Dec").tap()
+    phone.get_by_role("menuitem", name="6 Nov – 19 Nov").tap()
+    expect(phone.get_by_text("Finished cycle, 6 Nov – 19 Nov")).to_be_visible()
+    phone.get_by_role("button", name="Open the chat").tap()
+    chat = phone.get_by_role("dialog", name="Chat")
+    expect(chat.get_by_text("Question 0?")).to_be_in_viewport()
+    phone.go_back()
+    expect(chat).to_have_count(0)
+    phone.get_by_role("link", name="Transactions").tap()
+    expect(phone.get_by_role("heading", name="Transactions")).to_be_in_viewport()
+    assert phone.evaluate("document.documentElement.scrollWidth") == 390

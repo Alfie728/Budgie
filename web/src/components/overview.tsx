@@ -1,35 +1,104 @@
 import { useQuery } from "@tanstack/react-query";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { ChevronDown } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 import type { BudgetOverview, SpendingOverview } from "@/api/client";
-import { overviewQuery } from "@/api/queries";
-import { fullDate, money, shortDate } from "@/lib/format";
+import { overviewQuery, transactionsQuery } from "@/api/queries";
+import {
+  count,
+  fullDate,
+  listed,
+  money,
+  period,
+  shortDate,
+  spokenDate,
+  weekdayDate,
+} from "@/lib/format";
+import { dailyLine, daysLeft, dayToDayResult, mood, paceIsLow, type Mood } from "@/lib/spending";
 import { cn } from "@/lib/utils";
-import { DayStrip } from "./day-strip";
+import { BudgetLines, SpendingLines } from "./budget-lines";
+import { Chart } from "./chart";
 import { Failed, Loading, Notice } from "./notice";
-import { gapText, PeriodHeader } from "./period-header";
+import { AsOf, gapText, periodLabel } from "./period-header";
 
-export function Overview({ cycle, onStep }: { cycle: string; onStep: (cycle: string) => void }) {
+/** The answer first, then how it got there, then every line. `tabs` go below the answer. */
+export function Overview({ cycle, tabs }: { cycle: string; tabs: ReactNode }) {
   const { data, error, refetch, isPlaceholderData } = useQuery(overviewQuery(cycle));
   const failed = error && <Failed error={error} retry={() => void refetch()} />;
-  if (!data) return failed ?? <Loading label="Loading your overview" />;
+  if (!data) {
+    return (
+      <div className="space-y-5">
+        {failed ?? <Loading label="Loading your overview" />}
+        {tabs}
+      </div>
+    );
+  }
   return (
-    <div className={cn("space-y-5 transition-opacity", isPlaceholderData && "opacity-50")}>
+    <div
+      aria-busy={isPlaceholderData}
+      className={cn("@container space-y-5 transition-opacity", isPlaceholderData && "opacity-75")}
+    >
+      <h1 className="sr-only">Overview, {period(data.start, data.end, true)}</h1>
       {failed}
-      <PeriodHeader data={data} onStep={onStep} />
-      {data.gaps.length > 0 && (
-        <Notice tone="warn" title="Some transactions are missing">
-          Budgie has no rows {gapText(data.gaps)}, so these totals may be too low. Import an export
-          that covers those dates to fill them in.
-        </Notice>
-      )}
-      {data.kind === "budget" && <Budget data={data} />}
-      {data.kind === "spending" && <Spending data={data} />}
+      {data.kind === "budget" && <Budget data={data} tabs={tabs} />}
+      {data.kind === "spending" && <Spending data={data} tabs={tabs} />}
       {data.kind === "no_data" && (
-        <Notice title={data.as_of ? "No data for these dates yet" : "No transactions yet"}>
-          {data.as_of
-            ? `Budgie last got your data on ${fullDate(data.as_of)}, before this cycle started. Add a newer export to see it.`
-            : "Import a NetBank export with `make import` and your spending appears here."}
-        </Notice>
+        <>
+          <Headline title={data.as_of ? "No data for these dates yet" : "No transactions yet"}>
+            <AsOf data={data} />
+          </Headline>
+          <Notice title={data.as_of ? "Add a newer export" : "Bring in a NetBank export to start"}>
+            {data.as_of ? (
+              `Budgie last got your data on ${fullDate(data.as_of)}, before this cycle started.`
+            ) : (
+              <p>
+                For now this is done in a terminal, with{" "}
+                <code className="text-ink">make import</code>. Your spending then appears here.
+              </p>
+            )}
+          </Notice>
+          {tabs}
+        </>
       )}
+    </div>
+  );
+}
+
+function Headline({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <header className="space-y-2">
+      <h2 className="headline">{title}</h2>
+      {children}
+    </header>
+  );
+}
+
+/** One big figure, with what it is beside it. */
+function Answer({
+  cents,
+  title,
+  state = "fine",
+  children,
+}: {
+  cents: number;
+  title: string;
+  state?: Mood;
+  children: ReactNode;
+}) {
+  const text = money(cents);
+  return (
+    <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+      <p
+        className="figure"
+        data-mood={state}
+        style={{ "--characters": text.length } as CSSProperties}
+      >
+        {text}
+      </p>
+      <div className="text-base leading-snug @xl:text-lg">
+        <h2 className="font-bold">{title}</h2>
+        {children}
+      </div>
     </div>
   );
 }
@@ -42,33 +111,40 @@ const WITHHELD = {
     "The last day's rows don't settle on one closing balance, so the cash check before payday is hidden.",
 };
 
-function Budget({ data }: { data: BudgetOverview }) {
+function Budget({ data, tabs }: { data: BudgetOverview; tabs: ReactNode }) {
   const { safe_to_spend: safe, cash } = data;
-  const stopped = data.through && data.as_of && data.status === "finished" && data.as_of < data.end;
+  const missing = data.gaps.length > 0;
+  // The notice about missing rows already gives that reason.
+  const reasons = data.withheld.filter((reason) => reason !== "gap" || !missing);
   return (
     <>
-      {safe && <SafeToSpend data={data} safe={safe} />}
-      {data.withheld.length > 0 && (
-        <Notice title={safe ? "Cash check hidden" : "Safe to spend is hidden"}>
-          {data.withheld.map((reason) => (
+      {data.status === "finished" ? (
+        <Finished data={data} />
+      ) : safe ? (
+        <SafeToSpend data={data} safe={safe} />
+      ) : (
+        <Headline title="Safe to spend is hidden">
+          <AsOf data={data} />
+        </Headline>
+      )}
+      {missing && (
+        <Notice tone="warn" title="Some transactions are missing">
+          Budgie has no rows {gapText(data.gaps)}, so{" "}
+          {data.withheld.includes("gap") && "it can't say what is left and "}these totals may be too
+          low. Import an export that covers those dates to fill them in.
+        </Notice>
+      )}
+      {reasons.length > 0 && (
+        <Notice title={safe ? "Cash check hidden" : "Why it is hidden"}>
+          {reasons.map((reason) => (
             <p key={reason}>{WITHHELD[reason]}</p>
           ))}
         </Notice>
       )}
-      {cash && cash.gap > 0 && (
-        <Notice tone="warn" title="You may run low before payday">
-          Your account is heading for {money(cash.balance)}
-          {data.next_payday && ` just before ${shortDate(data.next_payday)}`}. That is{" "}
-          {money(cash.gap)} under the {money(cash.buffer)} you like to keep.
-        </Notice>
-      )}
-      {stopped && data.as_of && (
-        <Notice title="This cycle is incomplete">
-          Budgie last got your data on {fullDate(data.as_of)}, before the cycle ended.
-        </Notice>
-      )}
-      <Savings saved={data.saved} target={data.target} />
-      <BudgetTable lines={data.lines} />
+      {cash && cash.gap > 0 && <CashWarning data={data} cash={cash} />}
+      {safe && <Working data={data} safe={safe} />}
+      {tabs}
+      <BudgetLines data={data} />
     </>
   );
 }
@@ -80,7 +156,132 @@ function SafeToSpend({
   data: BudgetOverview;
   safe: NonNullable<BudgetOverview["safe_to_spend"]>;
 }) {
-  const short = safe.remaining < 0;
+  const state = mood(data);
+  const left = daysLeft(data);
+  const payday = data.next_payday && spokenDate(data.next_payday);
+  const toGo =
+    left === 0
+      ? "This is the last day of the cycle."
+      : `${count(left, "day", "days")} left${data.next_payday === data.end ? "" : " in this cycle"}.`;
+  return (
+    <div className="space-y-2">
+      <Answer
+        cents={Math.abs(safe.remaining)}
+        title={state === "over" ? "Over what you can spend" : "Safe to spend"}
+        state={state}
+      >
+        <p>
+          {payday && (state === "over" ? `Payday is ${payday}. ` : `Until payday, ${payday}. `)}
+          {toGo}
+        </p>
+      </Answer>
+      <AsOf data={data} />
+      {/* Never colour alone. A cash shortfall says so in its own notice. */}
+      {state === "low" && (safe.remaining === 0 || paceIsLow(data)) && (
+        <p className="font-semibold">
+          {safe.remaining === 0 ? "Nothing left" : "Running low"}
+          {left > 0 && `, with ${count(left, "day", "days")} still to go`}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A finished cycle has a result in place of an amount to spend. Missing rows would make it wrong. */
+function Finished({ data }: { data: BudgetOverview }) {
+  const dates = `Finished cycle, ${period(data.start, data.end)}`;
+  const stopped = data.as_of !== null && data.as_of < data.end;
+  const result = dayToDayResult(data.lines);
+  if (stopped || data.gaps.length > 0 || result === null) {
+    return (
+      <>
+        <Headline title={stopped ? "This cycle is incomplete" : "Finished cycle"}>
+          <AsOf data={data} />
+        </Headline>
+        {stopped && data.as_of && (
+          <Notice title="Its last days are not counted">
+            Budgie last got your data on {fullDate(data.as_of)}, before the cycle ended.
+          </Notice>
+        )}
+      </>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <Answer
+        cents={Math.abs(result)}
+        title={
+          result === 0
+            ? "Exactly on your day-to-day budget"
+            : `${result > 0 ? "Under" : "Over"} your day-to-day budget`
+        }
+      >
+        <p>{dates}</p>
+      </Answer>
+      <AsOf data={data} />
+    </div>
+  );
+}
+
+function CashWarning({
+  data,
+  cash,
+}: {
+  data: BudgetOverview;
+  cash: NonNullable<BudgetOverview["cash"]>;
+}) {
+  // What the projection takes off today's balance, so the reader knows what it assumes.
+  const assumed = [
+    cash.charges > 0 && "your bills go out",
+    cash.saving > 0 && "you reach your savings target",
+    cash.flexible > 0 && "you spend the rest of your budget",
+  ].filter((part) => part !== false);
+  const names = new Map(data.lines.map((line) => [line.slug, line.name]));
+  const held = new Map<string, number>();
+  const skipped: string[] = [];
+  for (const cut of cash.cuts) {
+    const name = names.get(cut.slug) ?? cut.slug.replaceAll("_", " ");
+    if (cut.speed === "now") held.set(name, (held.get(name) ?? 0) + cut.cents);
+    else skipped.push(`${money(cut.cents)} of ${name} due ${shortDate(cut.effective)}`);
+  }
+  const steps = [
+    held.size > 0 &&
+      `hold back ${listed([...held].map(([name, cents]) => `${money(cents)} from ${name}`))}`,
+    skipped.length > 0 && `stop ${listed(skipped)}`,
+  ].filter((step) => step !== false);
+  return (
+    <Notice
+      tone="warn"
+      title={
+        cash.balance < 0 ? "Your account can't cover this yet" : "You may run low before payday"
+      }
+    >
+      <p>
+        {assumed.length > 0 ? `If ${listed(assumed)}, your` : "Your"} account will be at{" "}
+        {money(cash.balance)}
+        {data.next_payday && ` just before ${weekdayDate(data.next_payday)}`}. That is{" "}
+        {money(cash.gap)} under the {money(cash.buffer)} you like to keep.
+      </p>
+      {steps.length > 0 && (
+        <p className="font-semibold text-ink">
+          {cash.uncovered > 0 ? "To get closer" : "To stay above it"}, {steps.join(", and ")}.
+          {cash.uncovered > 0 && ` That still leaves you ${money(cash.uncovered)} short of it.`}
+        </p>
+      )}
+    </Notice>
+  );
+}
+
+/** The path from pay to the figure: day by day, then term by term. */
+function Working({
+  data,
+  safe,
+}: {
+  data: BudgetOverview;
+  safe: NonNullable<BudgetOverview["safe_to_spend"]>;
+}) {
+  const rows = useQuery(transactionsQuery(data.start));
+  const line = rows.data ? dailyLine(data, rows.data) : null;
   const terms: [string, number][] = [
     ["Pay for this cycle", safe.available],
     [safe.carry < 0 ? "Overspent last cycle" : "Left from last cycle", safe.carry],
@@ -90,204 +291,75 @@ function SafeToSpend({
     ["Flexible spending so far", -safe.spent],
   ];
   return (
-    <section className="rounded-2xl bg-face p-5">
-      <h3 className="font-medium">{short ? "Over what you can spend" : "Safe to spend"}</h3>
-      <p className="mt-1 text-5xl leading-none font-bold tracking-tight">
-        {money(Math.abs(safe.remaining))}
-      </p>
-      {data.next_payday && (
-        <p className="mt-2 text-sm">
-          {short ? "Payday is " : "Until payday on "}
-          {shortDate(data.next_payday)}
-        </p>
+    <div className="space-y-2">
+      {line ? (
+        <Chart data={data} line={line} />
+      ) : (
+        // Keeps the page still while the rows arrive. With no line to show, there is no gap.
+        rows.isFetching && <div className="h-52 @xl:h-60" />
       )}
-      <div className="mt-5">
-        <DayStrip
-          start={data.start}
-          end={data.end}
-          through={data.through ?? data.start}
-          today={data.today}
-        />
-      </div>
-      <details className="mt-4 text-sm">
-        <summary className="w-fit cursor-pointer font-medium underline underline-offset-2">
+      <Collapsible className="max-w-lg text-[0.9375rem]">
+        <CollapsibleTrigger className="group flex min-h-10 items-center gap-1 font-medium underline underline-offset-4 pointer-coarse:min-h-11">
           How this is worked out
-        </summary>
-        <dl className="mt-3 space-y-1">
-          {terms
-            .filter(([, cents], index) => cents !== 0 || index === 0)
-            .map(([name, cents]) => (
-              <div key={name} className="flex justify-between gap-4">
-                <dt>{name}</dt>
-                <dd>{money(cents)}</dd>
-              </div>
-            ))}
-          <div className="flex justify-between gap-4 border-t border-ink pt-1 font-semibold">
-            <dt>Safe to spend</dt>
-            <dd>{money(safe.remaining)}</dd>
-          </div>
-        </dl>
-        {safe.extra_pay > 0 && (
-          <p className="mt-3">
-            {money(safe.extra_pay)} of extra pay arrived too. It is left out until you decide what
-            it is for.
-          </p>
-        )}
-      </details>
-    </section>
+          <ChevronDown
+            className="size-4 transition-transform group-aria-expanded:rotate-180"
+            aria-hidden
+          />
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <dl className="mt-1 space-y-1">
+            {terms
+              .filter(([, cents], index) => cents !== 0 || index === 0)
+              .map(([name, cents]) => (
+                <div key={name} className="flex justify-between gap-4">
+                  <dt>{name}</dt>
+                  <dd>{money(cents)}</dd>
+                </div>
+              ))}
+            <div className="flex justify-between gap-4 border-t border-edge pt-1 font-semibold">
+              <dt>Safe to spend</dt>
+              <dd>{money(safe.remaining)}</dd>
+            </div>
+          </dl>
+          {safe.extra_pay > 0 && (
+            <p className="mt-3 text-soft">
+              {money(safe.extra_pay)} of extra pay arrived too. It is left out until you decide what
+              it is for.
+            </p>
+          )}
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
   );
 }
 
-function Savings({ saved, target }: { saved: number; target: number }) {
-  const share = target > 0 ? Math.min(100, Math.max(0, (saved / target) * 100)) : 0;
-  return (
-    <section>
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="font-semibold">Savings</h3>
-        <p className="text-sm">
-          {target > 0 ? `${money(saved)} of ${money(target)}` : `${money(saved)}, no target set`}
-        </p>
-      </div>
-      {target > 0 && (
-        <div
-          role="progressbar"
-          aria-label="Savings this cycle"
-          aria-valuenow={Math.round(share)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          className="mt-2 h-2 overflow-hidden rounded-full bg-line"
-        >
-          <div className="h-full bg-wing" style={{ width: `${share}%` }} />
-        </div>
-      )}
-      <p className="mt-1.5 text-sm text-soft">
-        {saved >= target && target > 0
-          ? "You reached your target."
-          : saved < 0
-            ? "More came out of savings than went in."
-            : target > 0 && `${money(target - saved)} to go.`}
-      </p>
-    </section>
-  );
-}
-
-const KINDS = [
-  { kind: "flexible", name: "Day to day" },
-  { kind: "fixed", name: "Fixed bills" },
-  { kind: "reserve", name: "Set aside for bigger bills" },
-] as const;
-
-type Line = BudgetOverview["lines"][number];
-
-function notes(line: Line): string[] {
-  const found: string[] = [];
-  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  if (line.kind === "reserve") found.push(`Since ${shortDate(line.since)}`);
-  if (line.missing) found.push(count(line.missing, "charge not seen", "charges not seen"));
-  if (line.changed) found.push(count(line.changed, "price changed", "prices changed"));
-  if (line.extra) found.push(count(line.extra, "unexpected charge", "unexpected charges"));
-  if (line.kind === "reserve" && line.gaps.length > 0) {
-    found.push(`Rows are missing ${gapText(line.gaps)}, so this may be too low`);
-  }
-  if (line.budget === null) found.push("Budget unknown after the line was split");
-  return found;
-}
-
-function BudgetTable({ lines }: { lines: BudgetOverview["lines"] }) {
-  // The catch-all line only matters once something lands on it.
-  const shown = lines.filter((l) => l.slug !== "other" || l.actual !== 0 || l.budget !== 0);
-  return (
-    <table className="w-full text-sm">
-      <caption className="sr-only">Your budget, line by line</caption>
-      <thead>
-        <tr className="text-right text-xs text-soft [&>th]:pb-1 [&>th]:font-medium">
-          <th scope="col" className="text-left">
-            Line
-          </th>
-          <th scope="col">Budget</th>
-          <th scope="col">Actual</th>
-          <th scope="col">Difference</th>
-        </tr>
-      </thead>
-      {KINDS.map(({ kind, name }) => {
-        const rows = shown.filter((line) => line.kind === kind);
-        if (rows.length === 0) return null;
-        return (
-          <tbody key={kind}>
-            <tr>
-              <th scope="colgroup" colSpan={4} className="pt-3 pb-1 text-left font-semibold">
-                {name}
-              </th>
-            </tr>
-            {rows.map((line) => (
-              <tr key={line.slug} className="border-t border-line text-right align-top">
-                <th scope="row" className="py-2 pr-2 text-left font-normal">
-                  {line.name}
-                  {notes(line).map((note) => (
-                    <span key={note} className="block text-xs text-soft">
-                      {note}
-                    </span>
-                  ))}
-                </th>
-                <td className="py-2 pl-2">{line.budget === null ? "–" : money(line.budget)}</td>
-                <td className="py-2 pl-2">{money(line.actual)}</td>
-                <td
-                  className={cn(
-                    "py-2 pl-2 font-medium",
-                    line.difference !== null && line.difference < 0 && "text-over",
-                  )}
-                >
-                  {line.difference === null ? "–" : money(line.difference)}
-                  {line.difference !== null && line.difference < 0 && (
-                    <span className="block text-xs font-normal">over</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        );
-      })}
-    </table>
-  );
-}
-
-function Spending({ data }: { data: SpendingOverview }) {
-  const most = Math.max(1, ...data.lines.map((line) => line.spent));
+function Spending({ data, tabs }: { data: SpendingOverview; tabs: ReactNode }) {
   return (
     <>
+      <div className="space-y-2">
+        <Answer cents={data.total} title={`Spent, ${period(data.start, data.end)}`}>
+          <p>{periodLabel(data)}</p>
+        </Answer>
+        <AsOf data={data} />
+      </div>
+      {data.gaps.length > 0 && (
+        <Notice tone="warn" title="Some transactions are missing">
+          Budgie has no rows {gapText(data.gaps)}, so these totals may be too low. Import an export
+          that covers those dates to fill them in.
+        </Notice>
+      )}
       {data.basis === "calendar" && (
         <Notice title="These are calendar months">
           Budgie found no regular payday in your history to count from.
         </Notice>
       )}
-      <section>
-        <h3 className="text-sm text-soft">Spent</h3>
-        <p className="text-4xl leading-tight font-bold tracking-tight">{money(data.total)}</p>
-        <p className="text-sm text-soft">
-          {data.basis === "budget"
-            ? "There was no budget then, so there is nothing to compare it with."
-            : "Confirm a budget to see what is safe to spend."}
-        </p>
-      </section>
-      {data.lines.length === 0 ? (
-        <p className="text-sm">No spending in these dates.</p>
-      ) : (
-        <ul className="text-sm">
-          {data.lines.map((line) => (
-            <li key={line.slug} className="border-t border-line py-2">
-              <div className="flex justify-between gap-3">
-                <span>{line.name}</span>
-                <span className="font-medium">{money(line.spent)}</span>
-              </div>
-              <div
-                aria-hidden
-                className="mt-1.5 h-1 rounded-full bg-wing/60"
-                style={{ width: `${Math.max(0, (line.spent / most) * 100)}%` }}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+      <p className="text-soft">
+        {data.basis === "budget"
+          ? "There was no budget then, so there is nothing to compare it with."
+          : "Confirm a budget to see what is safe to spend."}
+      </p>
+      {tabs}
+      <SpendingLines lines={data.lines} />
     </>
   );
 }

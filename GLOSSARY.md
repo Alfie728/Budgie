@@ -54,7 +54,7 @@ Budgie's vocabulary. Use these words, with these meanings, in specs, tickets and
 | Setup page | The page with no AI where the budget and goal are confirmed or changed. |
 | Thread item | One message or card in a thread, with a permanent id. |
 | Card | A snapshot shown in a thread, with an as-of date. It does not change afterwards. |
-| Panel | The live view beside the chat: Overview, Transactions, a habit card, the goal, the reminder plan, a guide. |
+| Panel | The live view of the money, with the chat beside it: Overview, Transactions, a habit card, the goal, the reminder plan, a guide. |
 | Review | The summary posted after each upload: total against budget, the habit furthest over target, safe-to-spend, goal pace, and at most one suggestion. |
 | As-of date | The last time Budgie got the user's data: the upload day for CommBank, the last successful update for Up. Every figure about the user's money carries it. |
 | Message | Anything Budgie sends to Telegram. Five kinds: export reminder, review ready, habit reminder, payday note, new pattern found. |

@@ -1,27 +1,40 @@
+@import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/archivo/wdth.css";
 
-/* A budgerigar's own colours. Yellow marks one thing only: what is safe to spend. */
+/*
+ * Dusk blue, square corners, one apricot line.
+ * Yellow and coral behind a figure mean one thing only: it needs attention (decision 165).
+ * Yellow is "be careful", coral is "over". A figure that is fine has no highlight.
+ */
 @theme {
-  --color-ink: #17231b;
-  --color-soft: #55635a;
-  --color-line: #dbe3dc;
-  --color-perch: #eef4ee;
-  --color-wing: #1f7a33;
-  --color-face: #f7d93e;
-  --color-cere: #3547a8;
-  --color-over: #b3261e;
-  --color-warn: #fdecea;
-  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --color-page: #1c2242;
+  --color-side: #252d58;
+  --color-card: #2a3260;
+  --color-pick: #323b6c;
+  --color-bubble: #3b4678;
+  --color-raised: #4a5590;
+  --color-line: #3b4573;
+  --color-edge: #7f8bc0;
+  --color-soft: #b4bbdc;
+  --color-ink: #eef0fb;
+  --color-trend: #ffb765;
+  --color-careful: #ffe83d;
+  --color-over: #ff8f86;
+  /* One colour for each kind of budget line. */
+  --color-flexible: #8fb4ff;
+  --color-fixed: #7fd3c4;
+  --color-reserve: #f3a6cf;
+  --color-savings: #c5a6ff;
+  --font-sans: "Archivo Variable", system-ui, sans-serif;
 }
 
 @layer base {
   :root {
-    color-scheme: light;
+    color-scheme: dark;
   }
   body {
-    @apply bg-white text-ink antialiased;
+    @apply bg-page text-ink antialiased;
     font-variant-numeric: tabular-nums;
   }
   button:not(:disabled),
@@ -29,7 +42,7 @@
     cursor: pointer;
   }
   :focus-visible {
-    outline: 2px solid var(--color-cere);
+    outline: 2px solid var(--color-ink);
     outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -40,5 +53,65 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+@layer components {
+  /* The one big figure. It shrinks to fit its column, by how many characters it has. */
+  .figure {
+    width: fit-content;
+    font-size: min(5rem, calc(92cqi / (var(--characters) * 0.52)));
+    font-stretch: 88%;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 0.8;
+    white-space: nowrap;
+    padding-block: 0.05em 0.1em;
+  }
+  @container (min-width: 36rem) {
+    .figure {
+      font-size: min(7.5rem, calc(92cqi / (var(--characters) * 0.52)));
+    }
+  }
+  /* The highlight covers the whole figure, so no digit is cut by its edge. */
+  .figure:is([data-mood="low"], [data-mood="over"]) {
+    color: var(--color-page);
+    background: var(--color-careful);
+    padding: 0.13em 0.12em 0.11em 0.08em;
+  }
+  .figure[data-mood="over"] {
+    background: var(--color-over);
+  }
+  .headline {
+    font-size: clamp(2rem, 9cqi, 3.25rem);
+    font-stretch: 88%;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.02;
+    text-wrap: balance;
+  }
+  /* A dialog in the middle of the page, or a sheet from the bottom of a small touch screen. */
+  .dialog[data-presentation="dialog"] {
+    inset: 0;
+    margin: auto;
+    width: 30rem;
+    height: fit-content;
+    max-width: calc(100vw - 2rem);
+    max-height: 85dvh;
+    transition:
+      opacity 0.18s,
+      translate 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .dialog[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    translate: 0 12px;
+  }
+  .dialog[data-presentation="sheet"] {
+    width: 100%;
+    max-height: 88dvh;
+  }
+  /* Days that have not happened yet. */
+  .ahead {
+    background: repeating-linear-gradient(45deg, transparent 0 6px, var(--color-line) 6px 8px);
   }
 }

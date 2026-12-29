@@ -19,18 +19,35 @@ const weekday = new Intl.DateTimeFormat("en-AU", {
   month: "short",
 });
 
+const payday = new Intl.DateTimeFormat("en-AU", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+const spoken = new Intl.DateTimeFormat("en-AU", { weekday: "long", day: "numeric", month: "long" });
+
 export const shortDate = (day: string) => short.format(local(day));
 export const fullDate = (day: string) => full.format(local(day));
 export const longDay = (day: string) => weekday.format(local(day));
+/** Fri 4 Dec */
+export const weekdayDate = (day: string) => payday.format(local(day)).replace(",", "");
+/** Friday 4 December */
+export const spokenDate = (day: string) => spoken.format(local(day)).replace(",", "");
+
+/** A few names or phrases as one list: a, b and c. */
+export const listed = (parts: string[]) =>
+  new Intl.ListFormat("en-AU", { type: "conjunction" }).format(parts);
+
+export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function iso(day: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
 }
 
-export function addDays(day: string, count: number): string {
+export function addDays(day: string, days: number): string {
   const date = local(day);
-  date.setDate(date.getDate() + count);
+  date.setDate(date.getDate() + days);
   return iso(date);
 }
 

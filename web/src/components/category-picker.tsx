@@ -1,9 +1,12 @@
+import { FieldLegend, FieldSet } from "@ui-sdk/react/field";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Check } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { CategoryChoice, TransactionRow } from "@/api/client";
 import { useChangeCategory, type CategoryEdit } from "@/api/queries";
 import { fullDate, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { Button } from "./ui/button";
 import { Sheet } from "./ui/sheet";
 
 // The order to show them in. A group not named here goes last.
@@ -36,6 +39,7 @@ export function CategoryPicker({
     row.merchant_id === null || row.single ? "transaction" : "merchant",
   );
   const change = useChangeCategory();
+  const legend = useId();
   const everything = row.memo
     ? `Every “${row.memo}” transfer with ${row.name}`
     : row.memo === ""
@@ -49,32 +53,37 @@ export function CategoryPicker({
     <Sheet
       open
       onClose={onClose}
-      side="center"
       title={row.name}
       description={`${money(row.amount)} on ${fullDate(row.date)}`}
     >
-      <div className="space-y-4 px-4 pb-6">
-        <fieldset className="space-y-1 text-sm">
-          <legend className="mb-1 font-semibold">Change</legend>
-          {row.merchant_id !== null && (
+      <div className="space-y-5 px-5 pb-6">
+        <FieldSet>
+          <FieldLegend id={legend} className="mb-1 font-semibold">
+            Change
+          </FieldLegend>
+          <RadioGroup
+            aria-labelledby={legend}
+            value={scope}
+            onValueChange={(value) => setScope(value === "merchant" ? "merchant" : "transaction")}
+          >
+            {row.merchant_id !== null && (
+              <ScopeChoice
+                value="merchant"
+                name={everything}
+                note="Past and future ones, apart from any you changed one by one."
+              />
+            )}
             <ScopeChoice
-              name={everything}
-              note="Past and future ones, apart from any you changed one by one."
-              checked={scope === "merchant"}
-              onChoose={() => setScope("merchant")}
+              value="transaction"
+              name="Just this one"
+              {...(row.merchant_id === null
+                ? { note: "Budgie can't tell who was paid, so only this one can change." }
+                : {})}
             />
-          )}
-          <ScopeChoice
-            name="Just this one"
-            {...(row.merchant_id === null
-              ? { note: "Budgie can't tell who was paid, so only this one can change." }
-              : {})}
-            checked={scope === "transaction"}
-            onChoose={() => setScope("transaction")}
-          />
-        </fieldset>
+          </RadioGroup>
+        </FieldSet>
         {change.error && (
-          <p role="alert" className="rounded-lg bg-warn px-3 py-2 text-sm">
+          <p role="alert" className="rounded-xs border-2 border-over px-3 py-2">
             {change.error.message}
           </p>
         )}
@@ -83,27 +92,25 @@ export function CategoryPicker({
           if (found.length === 0) return null;
           return (
             <section key={group}>
-              <h3 className="mb-1.5 text-sm font-semibold">
+              <h3 className="mb-1.5 font-semibold">
                 {group === "Outside" ? "Not spending" : group}
               </h3>
               <div className="flex flex-wrap gap-1.5">
                 {found.map((category) => {
                   const current = category.slug === row.category;
                   return (
-                    <button
+                    <Button
                       key={category.slug}
-                      type="button"
                       disabled={change.isPending}
                       aria-pressed={current}
                       onClick={() => pick(category.slug)}
                       className={cn(
-                        "inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-sm disabled:opacity-50",
-                        current ? "border-wing bg-wing text-white" : "border-line hover:bg-perch",
+                        current && "border-ink bg-ink text-page hover:bg-ink active:bg-ink",
                       )}
                     >
                       {current && <Check className="size-4" aria-hidden />}
                       {category.name}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -115,29 +122,25 @@ export function CategoryPicker({
   );
 }
 
-function ScopeChoice({
-  name,
-  note,
-  checked,
-  onChoose,
-}: {
-  name: string;
-  note?: string;
-  checked: boolean;
-  onChoose: () => void;
-}) {
+function ScopeChoice({ value, name, note }: { value: Scope; name: string; note?: string }) {
+  const id = useId();
   return (
-    <label className="flex min-h-9 cursor-pointer gap-2.5 py-1">
-      <input
-        type="radio"
-        name="scope"
-        checked={checked}
-        onChange={onChoose}
-        className="mt-1 size-4 shrink-0 accent-wing"
-      />
-      <span>
-        {name}
-        {note && <span className="block text-soft">{note}</span>}
+    <label className="flex min-h-10 cursor-pointer gap-3 py-2 pointer-coarse:min-h-11">
+      <Radio
+        value={value}
+        aria-labelledby={`${id}name`}
+        aria-describedby={note && `${id}note`}
+        className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-2 border-edge data-checked:border-ink"
+      >
+        <RadioIndicator className="size-2.5 rounded-full bg-ink" />
+      </Radio>
+      <span className="min-w-0 wrap-anywhere">
+        <span id={`${id}name`}>{name}</span>
+        {note && (
+          <span id={`${id}note`} className="block text-sm text-soft">
+            {note}
+          </span>
+        )}
       </span>
     </label>
   );

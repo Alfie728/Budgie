@@ -6,9 +6,10 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
 
-const WIDE = "(min-width: 1024px)";
+// In rem, so a reader with larger text gets the one-column page before the columns get cramped.
+const WIDE = "(min-width: 64rem)";
 
-/** Whether the panel sits beside the thread, or slides over it as a sheet. */
+/** Whether the chat sits beside the money, or slides over it as a sheet. */
 export function useWide(): boolean {
   return useSyncExternalStore(
     (changed) => {

@@ -1,3 +1,4 @@
+import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import { cn } from "@/lib/utils";
@@ -16,12 +17,15 @@ export function Notice({
   return (
     <section
       className={cn(
-        "rounded-lg px-4 py-3 text-sm",
-        tone === "warn" ? "bg-warn text-ink" : "bg-perch text-ink",
+        "flex max-w-3xl gap-3 rounded-xs border-2 px-4 py-3 text-[0.9375rem]",
+        tone === "warn" ? "border-over" : "border-edge",
       )}
     >
-      <h3 className="font-semibold">{title}</h3>
-      {children && <div className="mt-1 text-ink/80">{children}</div>}
+      {tone === "warn" && <TriangleAlert className="mt-px size-5 shrink-0 text-over" aria-hidden />}
+      <div className="min-w-0">
+        <h2 className="font-semibold">{title}</h2>
+        {children && <div className="mt-1 space-y-1 text-soft">{children}</div>}
+      </div>
     </section>
   );
 }
@@ -40,9 +44,9 @@ export function Loading({ label }: { label: string }) {
   return (
     <div role="status" className="space-y-3">
       <span className="sr-only">{label}</span>
-      <div className="h-32 animate-pulse rounded-lg bg-perch" />
-      <div className="h-4 w-2/3 animate-pulse rounded bg-perch" />
-      <div className="h-4 w-1/2 animate-pulse rounded bg-perch" />
+      <div className="h-24 max-w-md animate-pulse rounded-xs bg-pick" />
+      <div className="h-4 w-2/3 animate-pulse rounded-xs bg-pick" />
+      <div className="h-4 w-1/2 animate-pulse rounded-xs bg-pick" />
     </div>
   );
 }
