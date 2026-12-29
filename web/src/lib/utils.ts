@@ -25,6 +25,18 @@ function useMedia(media: string): boolean {
   );
 }
 
+/** The window's width in rem. */
+export function useRoom(): number {
+  return useSyncExternalStore(
+    (changed) => {
+      window.addEventListener("resize", changed);
+      return () => window.removeEventListener("resize", changed);
+    },
+    () =>
+      window.innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16),
+  );
+}
+
 /** Whether a side column is open. The browser remembers a choice. Until there is one, `fits` decides. */
 export function useColumn(name: "threads" | "chat", fits: string) {
   const roomy = useMedia(fits);

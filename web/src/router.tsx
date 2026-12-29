@@ -8,13 +8,15 @@ import {
 } from "@tanstack/react-router";
 import { Layout } from "./components/layout";
 import { ThreadPage } from "./components/thread-page";
-import { TopBar } from "./components/top-bar";
+import { Brand, TopBar } from "./components/top-bar";
 import { readSearch } from "./lib/panel";
 
 function NotFound() {
   return (
     <>
-      <TopBar />
+      <TopBar>
+        <Brand />
+      </TopBar>
       <main className="@container space-y-4 px-4 pt-5 lg:px-10 lg:pt-7">
         <h1 className="headline">There is no page at this address</h1>
         <Link

@@ -289,11 +289,13 @@ describe("the side columns", () => {
       "aria-current",
       "page",
     );
-    const toggle = screen.getByRole("button", { name: "Threads" });
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(toggle);
-    await userEvent.click(screen.getByRole("button", { name: "Chat" }));
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // Each open column has its own button to hide it.
+    const chat = screen.getByRole("complementary", { name: "Chat" });
+    await userEvent.click(within(threads).getByRole("button", { name: "Hide threads" }));
+    // The one that brings it back is outside, and takes the focus.
+    expect(screen.getByRole("button", { name: "Show threads" })).toHaveFocus();
+    await userEvent.click(within(chat).getByRole("button", { name: "Hide chat" }));
+    expect(screen.getByRole("button", { name: "Show chat" })).toHaveFocus();
     expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
 
@@ -305,13 +307,16 @@ describe("the side columns", () => {
     // With the threads hidden, the dates open the same list.
     await userEvent.click(screen.getByRole("button", { name: "20 Nov – 3 Dec 2026" }));
     expect(await screen.findByRole("menuitem", { name: "Setup" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Show threads" }));
+    expect(screen.getByRole("button", { name: "Hide threads" })).toHaveFocus();
   });
 
   it("shows a hidden chat for a link to something in it", async () => {
     localStorage.setItem("budgie:chat", "closed");
     const history = open("/t/2026-11-20?item=ti_2&panel=transactions");
     expect(await screen.findByText("$41.20 so far.")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Chat" }));
+    await userEvent.click(screen.getByRole("button", { name: "Hide chat" }));
     expect(screen.queryByText("$41.20 so far.")).toBeNull();
     expect(history.location.href).toBe("/t/2026-11-20?panel=transactions");
   });

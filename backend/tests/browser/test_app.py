@@ -105,8 +105,8 @@ def test_a_link_opens_cold_and_survives_a_refresh(
     assert [b["x"] for b in lefts if b] == sorted({b["x"] for b in lefts if b})
     assert len([b for b in lefts if b]) == 3
     # Hiding both gives their room to the money, and a refresh keeps them hidden.
-    wide.get_by_role("button", name="Threads").click()
-    wide.get_by_role("button", name="Chat").click()
+    threads.get_by_role("button", name="Hide threads").click()
+    chat.get_by_role("button", name="Hide chat").click()
     for _ in range(2):
         expect(wide.get_by_role("heading", name="Transactions")).to_be_visible()
         expect(threads).to_have_count(0)
@@ -114,6 +114,49 @@ def test_a_link_opens_cold_and_survives_a_refresh(
         box = money.bounding_box()
         assert box and box["width"] == 1440
         wide.reload()
+
+
+def test_the_columns_keep_the_widths_they_are_dragged_to(wide: Page, address: str) -> None:
+    wide.goto(f"{address}/t/current")
+    threads = wide.get_by_role("navigation", name="Threads")
+    chat = wide.get_by_role("complementary", name="Chat")
+
+    def expect_widths(threads_width: int, chat_width: int) -> None:
+        expect(threads).to_have_js_property("offsetWidth", threads_width)
+        expect(chat).to_have_js_property("offsetWidth", chat_width)
+
+    def drag(start: int, end: int) -> None:
+        wide.mouse.move(start, 500)
+        wide.mouse.down()
+        wide.mouse.move(end, 500, steps=5)
+        wide.mouse.up()
+
+    expect_widths(200, 384)
+    drag(200, 260)
+    drag(1056, 820)
+    # The left arrow moves the chat's edge left, by one rem.
+    wide.get_by_role("separator", name="Resize chat").press("ArrowLeft")
+    expect_widths(260, 636)
+    wide.reload()
+    expect_widths(260, 636)
+    # Escape puts an edge back.
+    wide.mouse.move(260, 500)
+    wide.mouse.down()
+    wide.mouse.move(300, 500, steps=5)
+    expect_widths(300, 636)
+    wide.keyboard.press("Escape")
+    wide.mouse.up()
+    expect_widths(260, 636)
+    # A narrower window takes room from the chat, and a wider one gives it back.
+    wide.set_viewport_size({"width": 1280, "height": 900})
+    expect_widths(260, 540)
+    wide.set_viewport_size({"width": 1440, "height": 900})
+    expect_widths(260, 636)
+    # Dragged nearly shut, a column hides. Its button brings it back as wide as it was.
+    drag(260, 40)
+    expect(threads).to_have_count(0)
+    wide.get_by_role("button", name="Show threads").click()
+    expect_widths(260, 636)
 
 
 def line(page: Page, name: str) -> Locator:
@@ -145,7 +188,8 @@ def test_a_category_fix_moves_the_money_on_the_overview(wide: Page, address: str
 
 def test_the_dates_work_from_the_keyboard(wide: Page, address: str) -> None:
     wide.goto(f"{address}/t/current")
-    wide.get_by_role("button", name="Threads").press("Enter")
+    wide.get_by_role("button", name="Hide threads").press("Enter")
+    expect(wide.get_by_role("button", name="Show threads")).to_be_focused()
     dates = wide.get_by_role("button", name="20 Nov – 3 Dec 2026")
     dates.focus()
     wide.keyboard.press("Enter")

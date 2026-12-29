@@ -1,66 +1,77 @@
 import { Link } from "@tanstack/react-router";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, PanelLeft, PanelRight } from "lucide-react";
 import type { ReactNode } from "react";
 import type { PanelPeriod, Sidebar } from "@/api/client";
+import type { Side } from "@/lib/columns";
 import { period } from "@/lib/format";
 import { writePanel, type PanelView } from "@/lib/panel";
-import { useWide } from "@/lib/utils";
+import { cn, useWide } from "@/lib/utils";
 import { Button } from "./ui/button";
 
-/** Shows or hides a side column. */
+/**
+ * Hides a side column from inside it, or brings it back from the money's header. Only one of the
+ * two is on screen, at the edge the column opens from.
+ */
 export function ColumnToggle({
-  name,
+  side,
   open,
   onToggle,
-  children,
 }: {
-  name: "Threads" | "Chat";
+  side: Side;
   open: boolean;
   onToggle: () => void;
-  children: ReactNode;
 }) {
+  const label = `${open ? "Hide" : "Show"} ${side}`;
+  const Icon = side === "threads" ? PanelLeft : PanelRight;
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <Button
+            id={toggleId(side, open)}
             variant="quiet"
             size="icon"
-            aria-label={name}
-            aria-expanded={open}
-            aria-controls={open ? name.toLowerCase() : undefined}
+            aria-label={label}
             onClick={onToggle}
           />
         }
       >
-        {children}
+        <Icon className="size-5" aria-hidden />
       </TooltipTrigger>
       <TooltipContent
         side="bottom"
         sideOffset={6}
         className="rounded-xs border border-edge bg-card px-2.5 py-1.5 text-sm text-ink"
       >
-        {open ? "Hide" : "Show"} {name.toLowerCase()}
+        {label}
       </TooltipContent>
     </Tooltip>
   );
 }
 
-export function TopBar({ start, children }: { start?: ReactNode; children?: ReactNode }) {
+export function toggleId(side: Side, open: boolean): string {
+  return `${open ? "hide" : "show"}-${side}`;
+}
+
+export function Brand({ className }: { className?: string }) {
   return (
-    <header className="flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:px-3">
-      {start}
-      <Link
-        to="/t/$key"
-        params={{ key: "current" }}
-        search={{}}
-        className="mr-auto flex min-h-11 items-center gap-2 text-lg font-bold tracking-tight lg:mr-4 lg:ml-1"
-      >
-        <img src="/budgie.svg" alt="" className="size-7" />
-        <span className="max-[24rem]:sr-only">Budgie</span>
-      </Link>
+    <Link
+      to="/t/$key"
+      params={{ key: "current" }}
+      search={{}}
+      className={cn("flex min-h-11 items-center gap-2 text-lg font-bold tracking-tight", className)}
+    >
+      <img src="/budgie.svg" alt="" className="size-7" />
+      <span className="max-[24rem]:sr-only lg:@max-[47rem]:sr-only">Budgie</span>
+    </Link>
+  );
+}
+
+export function TopBar({ children }: { children?: ReactNode }) {
+  return (
+    <header className="@container flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:px-3">
       {children}
     </header>
   );
@@ -120,7 +131,22 @@ export function CyclePicker({
 }) {
   const wide = useWide();
   const { previous, next } = data ?? {};
-  const label = data ? period(data.start, data.end, wide) : page ? "Choose a cycle" : "Setup";
+  const dates = data && period(data.start, data.end, wide);
+  // The year goes when the other columns leave the money little room.
+  const label = !dates ? (
+    page ? (
+      "Choose a cycle"
+    ) : (
+      "Setup"
+    )
+  ) : wide ? (
+    <span>
+      {dates.slice(0, -4)}
+      <span className="@max-[47rem]:hidden">{dates.slice(-4)}</span>
+    </span>
+  ) : (
+    dates
+  );
   return (
     <div className="flex items-center">
       {data && (
