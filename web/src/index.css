@@ -57,6 +57,35 @@
 }
 
 @layer components {
+  /*
+   * A side column slides shut or open, and the money takes up its room (a collapse, with a layout
+   * animation beside it). The time and curve are the "card resize" of transitions.dev. A press part
+   * way through turns it round. Only a button or Enter slides it: a dragged edge follows the hand.
+   */
+  :root {
+    --slide-ms: 300;
+    --slide-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .column {
+    display: flex;
+    flex-shrink: 0 !important;
+    overflow: clip;
+  }
+  .column.slides {
+    transition: flex-basis calc(var(--slide-ms) * 1ms) var(--slide-ease);
+    @starting-style {
+      flex-basis: 0 !important;
+    }
+  }
+  /* What the money's menu gains when a column hides waits for it to move out of the way. */
+  @media (prefers-reduced-motion: no-preference) {
+    [data-sliding] .arrive {
+      transition: opacity calc(var(--slide-ms) * 0.6ms) ease-out calc(var(--slide-ms) * 0.4ms) !important;
+      @starting-style {
+        opacity: 0;
+      }
+    }
+  }
   /* The one big figure. It shrinks to fit its column, by how many characters it has. */
   .figure {
     width: fit-content;

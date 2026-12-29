@@ -296,8 +296,10 @@ describe("the side columns", () => {
     expect(screen.getByRole("button", { name: "Show threads" })).toHaveFocus();
     await userEvent.click(within(chat).getByRole("button", { name: "Hide chat" }));
     expect(screen.getByRole("button", { name: "Show chat" })).toHaveFocus();
-    expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
-    expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
+      expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
+    });
 
     cleanup();
     open("/t/2026-11-20");
@@ -317,7 +319,7 @@ describe("the side columns", () => {
     const history = open("/t/2026-11-20?item=ti_2&panel=transactions");
     expect(await screen.findByText("$41.20 so far.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Hide chat" }));
-    expect(screen.queryByText("$41.20 so far.")).toBeNull();
+    await vi.waitFor(() => expect(screen.queryByText("$41.20 so far.")).toBeNull());
     expect(history.location.href).toBe("/t/2026-11-20?panel=transactions");
   });
 });

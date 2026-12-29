@@ -2,11 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { ChevronDown, ChevronLeft, ChevronRight, PanelLeft, PanelRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { PanelPeriod, Sidebar } from "@/api/client";
 import type { Side } from "@/lib/columns";
 import { period } from "@/lib/format";
 import { writePanel, type PanelView } from "@/lib/panel";
+import { useGlide } from "@/lib/glide";
 import { cn, useWide } from "@/lib/utils";
 import { Button } from "./ui/button";
 
@@ -31,6 +32,7 @@ export function ColumnToggle({
         render={
           <Button
             id={toggleId(side, open)}
+            className={open ? undefined : "arrive"}
             variant="quiet"
             size="icon"
             aria-label={label}
@@ -61,7 +63,10 @@ export function Brand({ className }: { className?: string }) {
       to="/t/$key"
       params={{ key: "current" }}
       search={{}}
-      className={cn("flex min-h-11 items-center gap-2 text-lg font-bold tracking-tight", className)}
+      className={cn(
+        "arrive flex min-h-11 items-center gap-2 text-lg font-bold tracking-tight",
+        className,
+      )}
     >
       <img src="/budgie.svg" alt="" className="size-7" />
       <span className="max-[24rem]:sr-only lg:@max-[47rem]:sr-only">Budgie</span>
@@ -71,7 +76,7 @@ export function Brand({ className }: { className?: string }) {
 
 export function TopBar({ children }: { children?: ReactNode }) {
   return (
-    <header className="@container flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:px-3">
+    <header className="@container relative flex h-16 shrink-0 items-center gap-1 border-b border-line pr-1 pl-4 lg:px-3">
       {children}
     </header>
   );
@@ -85,6 +90,8 @@ export function Tabs({ thread, view }: { thread: string; view: PanelView | null 
   const wide = useWide();
   // Setup has no cycle of its own, so its links lead back to this one.
   const key = view ? thread : "current";
+  const nav = useRef<HTMLElement>(null);
+  useGlide(nav, "left");
   const page = (name: string, value: PanelView["page"]) => (
     <Link
       to="/t/$key"
@@ -99,6 +106,7 @@ export function Tabs({ thread, view }: { thread: string; view: PanelView | null 
   );
   return (
     <nav
+      ref={nav}
       aria-label="Pages"
       className={wide ? "mr-auto flex gap-1" : "flex gap-1 rounded-xs bg-pick p-1"}
     >
@@ -130,6 +138,8 @@ export function CyclePicker({
   onStep: (cycle: string) => void;
 }) {
   const wide = useWide();
+  const picker = useRef<HTMLDivElement>(null);
+  useGlide(picker, "right");
   const { previous, next } = data ?? {};
   const dates = data && period(data.start, data.end, wide);
   // The year goes when the other columns leave the money little room.
@@ -148,7 +158,7 @@ export function CyclePicker({
     dates
   );
   return (
-    <div className="flex items-center">
+    <div ref={picker} className="flex items-center">
       {data && (
         <Button
           variant="quiet"

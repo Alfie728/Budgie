@@ -101,7 +101,8 @@ export function ThreadPage() {
   useEffect(() => {
     const other = pressed.current && document.getElementById(pressed.current);
     if (!other) return;
-    other.focus();
+    // It may still be sliding in from beyond the edge of the window.
+    other.focus({ preventScroll: true });
     pressed.current = null;
   });
   const show = (side: Side, open: boolean, focus = true) => {
@@ -115,9 +116,10 @@ export function ThreadPage() {
   return (
     <>
       <Columns
+        open={{ threads: threadsShown, chat: chatShown }}
         onHide={(side, byKeyboard) => show(side, false, byKeyboard)}
         threads={
-          threadsShown && (
+          wide && (
             <Threads
               cycles={known}
               failed={threads.isError}
@@ -128,7 +130,7 @@ export function ThreadPage() {
           )
         }
         chat={
-          chatShown && (
+          wide && (
             <aside aria-label="Chat" className="flex h-full flex-col bg-side">
               <ChatHeading
                 cycle={ready ? thread?.cycle : undefined}

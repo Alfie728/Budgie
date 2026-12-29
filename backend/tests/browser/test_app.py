@@ -159,6 +159,33 @@ def test_the_columns_keep_the_widths_they_are_dragged_to(wide: Page, address: st
     expect_widths(260, 636)
 
 
+@pytest.mark.parametrize("side", ["threads", "chat"])
+def test_a_column_slides_and_can_be_turned_round(wide: Page, address: str, side: str) -> None:
+    wide.goto(f"{address}/t/current")
+    column = wide.locator(f"#{side}-column")
+    hide = wide.get_by_role("button", name=f"Hide {side}")
+    show = wide.get_by_role("button", name=f"Show {side}")
+    expect(column).to_be_visible()
+    full = column.evaluate("el => el.offsetWidth")
+    part = f"el => el.offsetWidth > 0 && el.offsetWidth < {full}"
+    # Slow enough to look part way.
+    wide.evaluate("document.documentElement.style.setProperty('--slide-ms', 1500)")
+    hide.click()
+    wide.wait_for_timeout(150)
+    assert column.evaluate(part)
+    show.click()
+    expect(column).to_have_js_property("offsetWidth", full)
+    hide.click()
+    expect(column).to_have_count(0)
+    show.click()
+    wide.wait_for_timeout(100)
+    assert column.evaluate(part)
+    # Someone who asks for less motion sees it open at once.
+    wide.emulate_media(reduced_motion="reduce")
+    hide.click()
+    expect(column).to_have_count(0, timeout=500)
+
+
 def line(page: Page, name: str) -> Locator:
     return page.get_by_role("listitem").filter(has=page.get_by_text(name, exact=True))
 
