@@ -24,6 +24,8 @@ const dates = {
   through: "2026-11-25",
   previous: "2026-11-06",
   next: null,
+  basis: null,
+  data_from: null,
   gaps: [],
 };
 
@@ -33,6 +35,7 @@ const line = {
   missing: 0,
   changed: 0,
   extra: 0,
+  gaps: [],
 };
 
 const budget: BudgetOverview = {
@@ -242,7 +245,6 @@ describe("the Overview", () => {
       next: "2026-11-20",
       kind: "spending",
       basis: "budget",
-      budget_exists: true,
       lines: [{ slug: "groceries", name: "Groceries", spent: 9900 }],
       total: 9900,
     } satisfies SpendingOverview;
@@ -252,6 +254,36 @@ describe("the Overview", () => {
     expect(history.location.search).toContain("2026-11-06");
     expect(screen.getByRole("button", { name: "Earlier cycle" })).toBeDisabled();
     expect(screen.queryByText("Savings")).toBeNull();
+  });
+
+  it("keeps figures on screen when a refresh fails, and says so", async () => {
+    open("/t/2026-11-20");
+    expect(await screen.findByText("Until payday on 4 Dec")).toBeVisible();
+    delete replies["/api/panel/overview/2026-11-20"];
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getByText("Until payday on 4 Dec")).toBeVisible();
+  });
+
+  it("names missing dates on a line that adds up over several cycles", async () => {
+    replies["/api/panel/overview/2026-11-20"] = {
+      ...budget,
+      lines: [
+        {
+          ...line,
+          slug: "insurance",
+          name: "Insurance",
+          kind: "reserve",
+          since: "2026-10-09",
+          budget: 9000,
+          actual: 0,
+          difference: 9000,
+          gaps: [{ after: "2026-11-02", before: "2026-11-05" }],
+        },
+      ],
+    } satisfies BudgetOverview;
+    open("/t/2026-11-20");
+    expect(await screen.findByText(/missing between 2 Nov and 5 Nov/)).toBeVisible();
   });
 
   it("says there is no data for a cycle newer than the last upload", async () => {

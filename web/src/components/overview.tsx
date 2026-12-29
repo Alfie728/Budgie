@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { BudgetOverview, Overview as Data, SpendingOverview } from "@/api/client";
+import type { BudgetOverview, SpendingOverview } from "@/api/client";
 import { overviewQuery } from "@/api/queries";
 import { fullDate, money, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -9,11 +9,12 @@ import { gapText, PeriodHeader } from "./period-header";
 
 export function Overview({ cycle, onStep }: { cycle: string; onStep: (cycle: string) => void }) {
   const { data, error, refetch, isPlaceholderData } = useQuery(overviewQuery(cycle));
-  if (error) return <Failed error={error} retry={() => void refetch()} />;
-  if (!data) return <Loading label="Loading your overview" />;
+  const failed = error && <Failed error={error} retry={() => void refetch()} />;
+  if (!data) return failed ?? <Loading label="Loading your overview" />;
   return (
     <div className={cn("space-y-5 transition-opacity", isPlaceholderData && "opacity-50")}>
-      <PeriodHeader data={data} label={label(data)} onStep={onStep} />
+      {failed}
+      <PeriodHeader data={data} onStep={onStep} />
       {data.gaps.length > 0 && (
         <Notice tone="warn" title="Some transactions are missing">
           Budgie has no rows {gapText(data.gaps)}, so these totals may be too low. Import an export
@@ -31,12 +32,6 @@ export function Overview({ cycle, onStep }: { cycle: string; onStep: (cycle: str
       )}
     </div>
   );
-}
-
-function label(data: Data): string {
-  if (data.kind === "spending" && data.budget_exists) return "Before your first budget";
-  if (data.kind === "spending") return "No budget yet";
-  return data.status === "current" ? "This cycle" : "Finished cycle";
 }
 
 const WITHHELD = {
@@ -191,6 +186,9 @@ function notes(line: Line): string[] {
   if (line.missing) found.push(count(line.missing, "charge not seen", "charges not seen"));
   if (line.changed) found.push(count(line.changed, "price changed", "prices changed"));
   if (line.extra) found.push(count(line.extra, "unexpected charge", "unexpected charges"));
+  if (line.kind === "reserve" && line.gaps.length > 0) {
+    found.push(`Rows are missing ${gapText(line.gaps)}, so this may be too low`);
+  }
   if (line.budget === null) found.push("Budget unknown after the line was split");
   return found;
 }
@@ -266,7 +264,7 @@ function Spending({ data }: { data: SpendingOverview }) {
         <h3 className="text-sm text-soft">Spent</h3>
         <p className="text-4xl leading-tight font-bold tracking-tight">{money(data.total)}</p>
         <p className="text-sm text-soft">
-          {data.budget_exists
+          {data.basis === "budget"
             ? "There was no budget then, so there is nothing to compare it with."
             : "Confirm a budget to see what is safe to spend."}
         </p>

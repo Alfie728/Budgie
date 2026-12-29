@@ -3,14 +3,17 @@ import type { PanelPeriod } from "@/api/client";
 import { fullDate, period, shortDate } from "@/lib/format";
 import { Button } from "./ui/button";
 
+function label({ basis, status }: PanelPeriod): string {
+  if (basis) return basis === "budget" ? "Before your first budget" : "No budget yet";
+  return status === "current" ? "This cycle" : "Finished cycle";
+}
+
 /** Which dates the page covers, how fresh they are, and the arrows to step between them. */
 export function PeriodHeader({
   data,
-  label,
   onStep,
 }: {
   data: PanelPeriod;
-  label: string;
   onStep: (cycle: string) => void;
 }) {
   const { previous, next } = data;
@@ -31,7 +34,7 @@ export function PeriodHeader({
           <h2 className="text-lg leading-tight font-semibold">
             {period(data.start, data.end, true)}
           </h2>
-          <p className="text-sm text-soft">{label}</p>
+          <p className="text-sm text-soft">{label(data)}</p>
         </div>
         <Button
           variant="quiet"
@@ -48,6 +51,11 @@ export function PeriodHeader({
         <p className="mt-2 text-center text-xs text-soft">
           As of {fullDate(data.as_of)}.
           {data.newest && ` Newest transaction ${shortDate(data.newest)}.`}
+        </p>
+      )}
+      {data.data_from && (
+        <p className="mt-1 text-center text-xs text-soft">
+          Your history starts on {shortDate(data.data_from)}, so earlier days are not counted.
         </p>
       )}
     </header>

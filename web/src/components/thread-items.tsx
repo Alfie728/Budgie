@@ -24,7 +24,7 @@ export function ThreadItems({
           aria-current={item.id === linked ? "true" : undefined}
           className={cn(
             "rounded-xl",
-            item.id === linked && "outline-2 outline-offset-6 outline-face",
+            item.id === linked && "outline-2 outline-offset-6 outline-wing",
           )}
         >
           <Content item={item} />
@@ -48,7 +48,11 @@ function Content({ item: { content, as_of } }: { item: ThreadItem }) {
       return (
         <section className="rounded-xl border border-line p-4 text-sm">
           <h3 className="font-semibold">
-            {content.source === "csv" ? "Export added" : "Statement added"}
+            {content.already_imported
+              ? "File already added"
+              : content.source === "csv"
+                ? "Export added"
+                : "Statement added"}
           </h3>
           {content.first_date && content.last_date && (
             <p className="text-soft">

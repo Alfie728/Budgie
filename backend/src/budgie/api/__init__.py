@@ -65,7 +65,7 @@ def list_threads(session: Db, account: Account, today: Today) -> shapes.Sidebar:
                 key=c.start.isoformat(),
                 start=c.start,
                 end=c.end,
-                status="current" if c.end > today else "finished",
+                status=shapes.status(c.end, today),
             )
             for c in reversed(found)
         ),
@@ -92,7 +92,7 @@ def get_thread(key: str, session: Db, account: Account, today: Today) -> shapes.
         cycle=shapes.Period(
             start=cycle.start,
             end=cycle.end,
-            status="current" if cycle.end > today else "finished",
+            status=shapes.status(cycle.end, today),
         )
         if cycle
         else None,
@@ -155,7 +155,7 @@ def change_merchant(
     if not before:
         raise HTTPException(404, "That merchant no longer exists.")
     _correct(session, account, before[0], change.category, "merchant")
-    # Confirmed pay stays pay, whatever is chosen for the merchant.
+    # Confirmed pay stays pay, unless Excluded is chosen, which stops it counting as pay.
     shared = [r for r in rows() if not r.override]
     if shared and all(r.category != change.category for r in shared):
         raise HTTPException(

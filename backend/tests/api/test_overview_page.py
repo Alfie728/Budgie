@@ -169,6 +169,39 @@ def test_the_as_of_date_is_the_day_a_newer_export_arrived(client: Any, upload: A
     assert get(client(MONDAY + timedelta(days=9)), "current")["as_of"] == "2026-03-06"
 
 
+def test_a_later_export_with_no_newer_rows_still_moves_the_as_of_date(
+    client: Any, upload: Any
+) -> None:
+    upload([(0, SHOP, -500)], received=MONDAY)
+    # The bank added an earlier purchase, and the days since have been quiet.
+    upload([(-1, SHOP, -700), (0, SHOP, -500)], received=MONDAY + timedelta(days=6))
+    body = get(client(MONDAY + timedelta(days=9)), "current")
+    assert (body["as_of"], body["newest"]) == ("2026-03-08", "2026-03-02")
+
+
+def test_a_reserve_line_names_dates_missing_before_this_cycle(
+    session: Session, account_id: int, client: Any
+) -> None:
+    today = date(2026, 11, 30)
+    for day in (CONFIRMED, today):
+        export = synth.generate(7, day, profile="synthetic", persona="monthly").export
+        rows = export.decode().splitlines(keepends=True)
+        kept = [row for row in rows if not row.startswith('"22/11/2026"')]
+        assert len(rows) - len(kept) == (day == today)
+        ledger.import_file(session, account_id, "".join(kept).encode(), received_on=day)
+        session.commit()
+        if day == CONFIRMED:
+            synth.setup(session, account_id, "monthly", day)
+            session.commit()
+    categorise.run(session, account_id)
+    session.commit()
+    body = get(client(today), "current")
+    assert (body["start"], body["gaps"]) == ("2026-11-30", [])
+    (reserve,) = [row for row in body["lines"] if row["kind"] == "reserve"]
+    assert reserve["actual"] == 0
+    assert reserve["gaps"] == [{"after": "2026-11-18", "before": "2026-11-24"}]
+
+
 def test_missing_dates_withhold_what_is_left_and_are_named(
     session: Session, account_id: int, client: Any, upload: Any
 ) -> None:
@@ -209,7 +242,7 @@ def test_cycles_before_the_first_budget_are_counted_back_from_payday(
     for _ in earlier:
         body = get(app, body["previous"])
         found.append(body["start"])
-        assert (body["kind"], body["basis"], body["budget_exists"]) == ("spending", "budget", True)
+        assert (body["kind"], body["basis"]) == ("spending", "budget")
         assert "safe_to_spend" not in body and "target" not in body
     assert found == earlier
 
@@ -239,7 +272,7 @@ def test_month_end_pay_counts_back_through_short_months(
 def test_spending_before_a_budget_leaves_out_pay_and_savings(client: Any, upload: Any) -> None:
     upload([*FORTNIGHTLY[:5], (-10, SHOP, -4000), (-9, f"Refund {SHOP}", 1500)], received=MONDAY)
     body = get(client(MONDAY), "2026-02-16")
-    assert (body["basis"], body["budget_exists"]) == ("payday", False)
+    assert body["basis"] == "payday"
     # The refund's purpose is unknown, so only the purchase is counted.
     assert body["lines"] == [{"slug": "uncategorised", "name": "Uncategorised", "spent": 4000}]
     assert body["total"] == 4000
@@ -253,6 +286,22 @@ def test_no_known_payday_falls_back_to_calendar_months(client: Any, upload: Any)
     assert (body["total"], body["previous"]) == (4000, "2026-02-01")
     january = get(app, "2026-01-01")
     assert (january["total"], january["previous"]) == (2000, None)
+    # The history starts partway through January, and there is none before it.
+    assert (january["data_from"], body["data_from"]) == ("2026-01-21", None)
+    assert app.get("/api/panel/overview/2025-12-01").status_code == 404
+
+
+def test_earlier_cycles_follow_the_largest_pay_even_when_a_smaller_one_is_confirmed(
+    session: Session, account_id: int, client: Any, upload: Any
+) -> None:
+    side = [(d, "Salary Example Cafe", 20000) for d in range(-53, 1, 7)]
+    upload(FORTNIGHTLY[:5] + side, received=MONDAY)
+    for item in recurring.detect(session, account_id, MONDAY).items:
+        if item.amount == 20000:
+            recurring.confirm(session, account_id, item)
+    session.commit()
+    body = get(client(MONDAY), "current")
+    assert (body["basis"], body["start"], body["end"]) == ("payday", "2026-03-02", "2026-03-16")
 
 
 @pytest.mark.parametrize("path", ["2026-03-03", "2027-01-01", "soon"])

@@ -23,7 +23,7 @@ This starts Postgres 17 in Docker on port 5433, loads a made-up person with a co
 | Command | Effect |
 |---|---|
 | `make demo PERSONA=monthly RESET=1` | Empty the synthetic database and load another person: `weekly`, `fortnightly` (the default) or `monthly`. Without `RESET=1`, a database that already holds transactions is left alone. |
-| `make demo AS_OF=2026-11-30` | Choose the date. The real profile refuses one. |
+| `make demo AS_OF=2026-11-30` | Choose the date, on or after the day this person confirms their budget. The real profile refuses one. |
 | `make dev` | Run the app at <http://localhost:5173> on whatever is in the synthetic database, reloading as you edit. It uses today's date unless you add `AS_OF`. |
 | `make dev PROFILE=real` | The same, on your own database |
 | `make migrate` | Run the migrations and nothing else. One that has already run is skipped. |

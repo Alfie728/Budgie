@@ -18,6 +18,9 @@ class Period(Model):
     end: date
 
 
+Basis = Literal["budget", "payday", "calendar"]
+
+
 class Earlier(Model):
     """`basis` says what the dates were counted from.
 
@@ -25,7 +28,7 @@ class Earlier(Model):
     regular pay found. `calendar`: calendar months, when no payday was found.
     """
 
-    basis: Literal["budget", "payday", "calendar"]
+    basis: Basis
     schedule: Schedule
 
     def containing(self, day: date) -> Period:
@@ -44,7 +47,7 @@ def earlier(session: Session, account_id: int, as_of: date, first: cycles.Cycle 
     if not pay:
         months = Schedule(rhythm="monthly", anchor=as_of.replace(day=1))
         return Earlier(basis="calendar", schedule=months)
-    main = max(pay, key=lambda item: (item.confirmed, item.amount, -item.merchant_id))
+    main = max(pay, key=lambda item: (item.amount, -item.merchant_id))
     assert main.rhythm != "quarterly" and main.rhythm != "yearly", "Pay is weekly to monthly"
     # The fitted payday, not the last posting, so pay on the 31st stays on the 31st.
     settings = cycles.Settings(rhythm=main.rhythm, payday=main.anchor, buffer=None)

@@ -18,17 +18,14 @@ export function Transactions({
 }) {
   const { data, error, refetch, isPlaceholderData } = useQuery(transactionsQuery(cycle));
   const [editing, setEditing] = useState<TransactionRow | null>(null);
-  if (error) return <Failed error={error} retry={() => void refetch()} />;
-  if (!data) return <Loading label="Loading your transactions" />;
+  const failed = error && <Failed error={error} retry={() => void refetch()} />;
+  if (!data) return failed ?? <Loading label="Loading your transactions" />;
   const names = new Map(data.categories.map((c) => [c.slug, c.name]));
   const days = Map.groupBy(data.rows, (row) => row.date);
   return (
     <div className={cn("space-y-5 transition-opacity", isPlaceholderData && "opacity-50")}>
-      <PeriodHeader
-        data={data}
-        label={data.status === "current" ? "This cycle" : "Finished"}
-        onStep={onStep}
-      />
+      {failed}
+      <PeriodHeader data={data} onStep={onStep} />
       {data.gaps.length > 0 && (
         <Notice tone="warn" title="Some transactions are missing">
           Budgie has no rows {gapText(data.gaps)}.
@@ -53,7 +50,7 @@ export function Transactions({
                 <div className="min-w-0 flex-1">
                   <p className="break-words">{row.name}</p>
                   {(row.memo || row.location) && (
-                    <p className="text-xs break-words text-soft">{row.memo ?? row.location}</p>
+                    <p className="text-xs break-words text-soft">{row.memo || row.location}</p>
                   )}
                   <button
                     type="button"

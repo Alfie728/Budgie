@@ -7,10 +7,8 @@ const button = cva(
   {
     variants: {
       variant: {
-        solid: "bg-wing text-white hover:bg-wing/90",
         outline: "border border-line bg-white hover:bg-perch",
         quiet: "hover:bg-perch",
-        link: "min-h-0 px-0 text-cere underline underline-offset-2 hover:no-underline",
       },
       size: { default: "", icon: "size-9 px-0" },
     },

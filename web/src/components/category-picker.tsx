@@ -6,6 +6,7 @@ import { fullDate, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Sheet } from "./ui/sheet";
 
+// The order to show them in. A group not named here goes last.
 const GROUPS = [
   "Food",
   "Housing",
@@ -37,7 +38,9 @@ export function CategoryPicker({
   const change = useChangeCategory();
   const everything = row.memo
     ? `Every “${row.memo}” transfer with ${row.name}`
-    : `Everything from ${row.name}`;
+    : row.memo === ""
+      ? `Every transfer with ${row.name} that has no note`
+      : `Everything from ${row.name}`;
   const pick = (category: string) => {
     const id = scope === "merchant" && row.merchant_id !== null ? row.merchant_id : row.id;
     change.mutate({ scope, id, category }, { onSuccess: onClose });
@@ -75,7 +78,7 @@ export function CategoryPicker({
             {change.error.message}
           </p>
         )}
-        {GROUPS.map((group) => {
+        {[...new Set([...GROUPS, ...categories.map((c) => c.group)])].map((group) => {
           const found = categories.filter((c) => c.group === group);
           if (found.length === 0) return null;
           return (
@@ -130,7 +133,7 @@ function ScopeChoice({
         name="scope"
         checked={checked}
         onChange={onChoose}
-        className="mt-1 size-4 accent-wing"
+        className="mt-1 size-4 shrink-0 accent-wing"
       />
       <span>
         {name}

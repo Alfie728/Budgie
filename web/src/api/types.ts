@@ -164,6 +164,10 @@ export interface components {
              * @enum {string}
              */
             status: "current" | "finished";
+            /** Basis */
+            basis: ("budget" | "payday" | "calendar") | null;
+            /** Data From */
+            data_from: string | null;
             /**
              * Today
              * Format: date
@@ -231,6 +235,8 @@ export interface components {
             changed: number;
             /** Extra */
             extra: number;
+            /** Gaps */
+            gaps: components["schemas"]["Gap"][];
         };
         /** CategoryChange */
         CategoryChange: {
@@ -358,6 +364,10 @@ export interface components {
              * @enum {string}
              */
             status: "current" | "finished";
+            /** Basis */
+            basis: ("budget" | "payday" | "calendar") | null;
+            /** Data From */
+            data_from: string | null;
             /**
              * Today
              * Format: date
@@ -488,6 +498,10 @@ export interface components {
              * @enum {string}
              */
             status: "current" | "finished";
+            /** Basis */
+            basis: ("budget" | "payday" | "calendar") | null;
+            /** Data From */
+            data_from: string | null;
             /**
              * Today
              * Format: date
@@ -510,13 +524,6 @@ export interface components {
              * @enum {string}
              */
             kind: "spending";
-            /**
-             * Basis
-             * @enum {string}
-             */
-            basis: "budget" | "payday" | "calendar";
-            /** Budget Exists */
-            budget_exists: boolean;
             /** Lines */
             lines: components["schemas"]["SpendingRow"][];
             /** Total */
@@ -576,6 +583,8 @@ export interface components {
         /**
          * TransactionRow
          * @description `merchant_id` is None when Budgie could not tell who was paid.
+         *
+         *     `memo` is a transfer's note: empty when it has none, None when it is no transfer.
          */
         TransactionRow: {
             /** Id */
@@ -617,6 +626,10 @@ export interface components {
              * @enum {string}
              */
             status: "current" | "finished";
+            /** Basis */
+            basis: ("budget" | "payday" | "calendar") | null;
+            /** Data From */
+            data_from: string | null;
             /**
              * Today
              * Format: date

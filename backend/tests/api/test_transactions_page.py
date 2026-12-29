@@ -45,6 +45,7 @@ def test_rows_are_newest_first_and_stay_inside_the_cycle(client: Any, upload: An
         ("2026-03-02", CAFE, -500)
     ]
     assert (body["as_of"], body["start"]) == ("2026-03-02", "2026-03-01")
+    assert body["basis"] == "calendar"
     assert [r["amount"] for r in page(today, "2026-02-01")["rows"]] == [-900]
     assert {"slug": "groceries", "name": "Groceries", "group": "Food"} in body["categories"]
 
@@ -120,6 +121,12 @@ def test_confirmed_pay_is_not_changed_for_the_whole_payer(
     single = app.patch(f"/api/transactions/{row['id']}/category", json={"category": "excluded"})
     assert single.status_code == 204
     assert page(app)["rows"][0]["category"] == "excluded"
+    # Excluding the whole payer is allowed. It stops this counting as pay.
+    whole = app.patch(
+        f"/api/merchants/{row['merchant_id']}/category", json={"category": "excluded"}
+    )
+    assert whole.status_code == 204
+    assert {r["category"] for r in page(app)["rows"]} == {"excluded"}
 
 
 def test_the_review_list_shows_five_a_week_and_fixing_one_does_not_add_another(

@@ -17,17 +17,11 @@ class UnknownPeriod(ValueError):
     """No cycle or earlier period starts on that date."""
 
 
-class _Found(shapes.PanelPeriod):
-    """The period asked for. `earlier` is set only when it comes before the first budget."""
-
-    budgeted: bool
-    earlier: money.Earlier | None
-
-    def shared(self) -> dict[str, Any]:
-        return self.model_dump(include=set(shapes.PanelPeriod.model_fields)) | {"gaps": self.gaps}
+def _shared(period: shapes.PanelPeriod) -> dict[str, Any]:
+    return dict(period)
 
 
-def _find(session: Session, account_id: int, start: date | None, today: date) -> _Found:
+def _find(session: Session, account_id: int, start: date | None, today: date) -> shapes.PanelPeriod:
     """`start` is a period's first day, or None for the period containing today."""
     day = start or today
     if day > today:
@@ -44,6 +38,8 @@ def _find(session: Session, account_id: int, start: date | None, today: date) ->
         found = before.containing(day)
     if start and found.start != start:
         raise UnknownPeriod
+    if known.first and found.end <= known.first:
+        raise UnknownPeriod
     previous = None
     if known.first and known.first < found.start:
         # The cycle before the first budget is counted back like the rest.
@@ -54,10 +50,12 @@ def _find(session: Session, account_id: int, start: date | None, today: date) ->
             previous = counted.containing(found.start - DAY).start
     current = found.end > today
     through = min(as_of, found.end - DAY) if as_of and as_of >= found.start else None
-    return _Found(
+    return shapes.PanelPeriod(
         start=found.start,
         end=found.end,
-        status="current" if current else "finished",
+        status=shapes.status(found.end, today),
+        basis=before.basis if before else None,
+        data_from=known.first if known.first and known.first > found.start else None,
         today=today,
         as_of=as_of,
         newest=known.last,
@@ -65,8 +63,6 @@ def _find(session: Session, account_id: int, start: date | None, today: date) ->
         previous=previous,
         next=None if current else found.end,
         gaps=tuple(g for g in known.gaps if g.before >= found.start and g.after < found.end),
-        budgeted=before is None,
-        earlier=before,
     )
 
 
@@ -74,11 +70,11 @@ def overview(
     session: Session, account_id: int, start: date | None, today: date
 ) -> shapes.BudgetOverview | shapes.SpendingOverview | shapes.NoDataOverview:
     period = _find(session, account_id, start, today)
-    shared = period.shared()
+    shared = _shared(period)
     if period.through is None:
         return shapes.NoDataOverview.model_validate(shared)
     names = {c.slug: c.name for c in categorise.categories(session, account_id)} | _NAMES
-    if period.earlier:
+    if period.basis:
         spent = money.spending(session, account_id, period.start, period.through)
         rows = [
             shapes.SpendingRow(slug=slug, name=names[slug], spent=cents)
@@ -87,8 +83,6 @@ def overview(
         return shapes.SpendingOverview.model_validate(
             shared
             | dict(
-                basis=period.earlier.basis,
-                budget_exists=period.earlier.basis == "budget",
                 lines=tuple(rows),
                 total=sum(spent.values()),
             )
@@ -113,6 +107,7 @@ def overview(
             missing=line.missing,
             changed=line.changed,
             extra=line.extra,
+            gaps=line.gaps,
         )
         for slug, line in figures.lines.items()
     ]
@@ -144,7 +139,7 @@ def _row(movement: ledger.Movement) -> shapes.TransactionRow:
         id=movement.id,
         date=movement.posted_date,
         name=movement.merchant or movement.description,
-        memo=movement.memo or None,
+        memo=movement.memo,
         location=movement.location,
         amount=movement.amount_cents,
         category=movement.category,
@@ -166,7 +161,7 @@ def transactions(
     wanted = {case.transaction_id for case in cases}
     by_id = {m.id: m for m in ledger.movements(session, account_id) if m.id in wanted}
     return shapes.Transactions.model_validate(
-        period.shared()
+        _shared(period)
         | dict(
             rows=tuple(_row(m) for m in reversed(rows)),
             review=tuple(

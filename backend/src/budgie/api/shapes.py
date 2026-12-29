@@ -7,14 +7,20 @@ from pydantic import Field
 
 from budgie.ledger import Gap
 from budgie.model import Model
-from budgie.money import Kind, Projection
+from budgie.money import Basis, Kind, Projection
 from budgie.threads import ThreadItem
+
+Status = Literal["current", "finished"]
+
+
+def status(end: date, today: date) -> Status:
+    return "current" if end > today else "finished"
 
 
 class Period(Model):
     start: date
     end: date
-    status: Literal["current", "finished"]
+    status: Status
 
 
 class CycleThread(Period):
@@ -44,6 +50,10 @@ class PanelPeriod(Period):
     before the period starts.
     """
 
+    # What the dates are counted from before the first budget, and None from then on.
+    basis: Basis | None
+    # The day the history starts, when that is partway through the period.
+    data_from: date | None
     today: date
     as_of: date | None
     newest: date | None
@@ -66,6 +76,8 @@ class BudgetRow(Model):
     missing: int | None
     changed: int
     extra: int
+    # Missing dates since `since`, which can be before this cycle.
+    gaps: tuple[Gap, ...]
 
 
 class SafeToSpend(Model):
@@ -111,9 +123,6 @@ class SpendingOverview(PanelPeriod):
     """A period from before the first budget: spending only."""
 
     kind: Literal["spending"] = "spending"
-    basis: Literal["budget", "payday", "calendar"]
-    # Whether a budget exists at all, so "before your first budget" is true.
-    budget_exists: bool
     lines: tuple[SpendingRow, ...]
     total: int
 
@@ -136,7 +145,10 @@ class CategoryChoice(Model):
 
 
 class TransactionRow(Model):
-    """`merchant_id` is None when Budgie could not tell who was paid."""
+    """`merchant_id` is None when Budgie could not tell who was paid.
+
+    `memo` is a transfer's note: empty when it has none, None when it is no transfer.
+    """
 
     id: int
     date: date

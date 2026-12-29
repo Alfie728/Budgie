@@ -155,11 +155,16 @@ def _migrate(engine: Engine, settings: config.Settings) -> int:
 
 
 def _demo(engine: Engine, settings: config.Settings, persona: Rhythm, *, reset: bool) -> int:
-    if settings.profile != "synthetic" or (
-        settings.database_url_real is not None
-        and engine.url == db.engine(settings.database_url_real.get_secret_value()).url
-    ):
+    if settings.profile != "synthetic":
         return _fail("the demo only runs on the synthetic database.", status=2)
+    if settings.database_url_real is not None:
+        # By name alone: one server has many addresses, and a reset cannot be undone.
+        real = db.engine(settings.database_url_real.get_secret_value())
+        if db.name(engine) == db.name(real):
+            return _fail(
+                "the synthetic and real databases have the same name, so the demo will not run.",
+                status=2,
+            )
     if reset:
         with engine.begin() as connection:
             connection.execute(text("DROP SCHEMA public CASCADE"))

@@ -30,7 +30,7 @@ export function ThreadPage() {
     }
   }, [thread, key, navigate, queries]);
 
-  if (error) {
+  if (error && !thread) {
     return (
       <main className="p-6 lg:col-span-2">
         <h1 className="mb-3 text-xl font-semibold">This thread can't be opened</h1>
@@ -53,6 +53,8 @@ export function ThreadPage() {
         ...(item ? { item } : {}),
         ...(next ? { panel: writePanel(next) } : {}),
       }),
+      // Closing the sheet adds no step, so Back does not open it again.
+      replace: next === null,
     });
   const panel = (shown: PanelView) => (
     <Panel view={shown} home={thread.cycle?.start ?? "current"} onChange={show} />

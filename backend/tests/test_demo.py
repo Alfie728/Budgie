@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from datetime import date
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, make_url
 from sqlalchemy.orm import Session
 
 from budgie import accounts, categorise, cli, config, cycles, db, ledger, money
@@ -66,9 +66,11 @@ def test_a_second_run_keeps_changes_and_a_reset_starts_again(
 def test_the_demo_never_touches_the_real_database(
     demo_engine: Engine, empty_database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Once on the real profile, and once with both addresses naming one database.
-    monkeypatch.setenv("BUDGIE_DATABASE_URL_REAL", empty_database_url)
-    assert cli.main(["demo", "--reset"]) == 2
+    # Both addresses naming one database, spelled the same and differently, then the real profile.
+    same = make_url(empty_database_url)
+    for real in (same, same.set(host="another-name", username="someone", port=None)):
+        monkeypatch.setenv("BUDGIE_DATABASE_URL_REAL", real.render_as_string(hide_password=False))
+        assert cli.main(["demo", "--reset"]) == 2
     monkeypatch.setenv("BUDGIE_AS_OF", "")
     monkeypatch.setenv("BUDGIE_PROFILE", "real")
     assert cli.main(["demo", "--reset"]) == 2

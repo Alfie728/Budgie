@@ -109,8 +109,9 @@ def coverage(session: Session, account_id: int, as_of: date) -> Coverage:
 def as_of(session: Session, account_id: int, today: date) -> date | None:
     """The last time Budgie got the owner's data, or None before the first export.
 
-    Only an export that reaches a newer day moves it (decision 145), so uploading
-    an old file later cannot make the figures look fresher than they are.
+    Only the newest export counts (decision 145), so uploading an old file later
+    cannot make the figures look fresher than they are. A later export that ends on
+    the same day does count: no rows since then means quiet days, not missing ones.
     """
     received = session.scalar(
         select(Import.received_on)
@@ -119,7 +120,7 @@ def as_of(session: Session, account_id: int, today: date) -> date | None:
             Import.source == "csv",
             Import.last_date.is_not(None),
         )
-        .order_by(Import.last_date.desc(), Import.received_on)
+        .order_by(Import.last_date.desc(), Import.received_on.desc())
         .limit(1)
     )
     return min(received, today) if received else None
