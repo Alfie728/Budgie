@@ -63,7 +63,6 @@ Nothing, until you add a key.
 
 The paid evals send invented rows only, to Anthropic, LangSmith and TypeSafe.
 
-
 - **Account, BSB and card numbers are never sent.** Code replaces them with "[number hidden]" first. Any other number of six digits or more is hidden too, unless it is a dollar amount or a date. A number written out in words is not caught.
 - **Names and addresses are sent** when they are in a transaction or in what you type (decision 155).
 - **Your files stay here.** A statement is read in memory, and only its transaction rows are kept.
