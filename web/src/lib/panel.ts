@@ -1,4 +1,4 @@
-/** What the panel shows, as it is written in a link: `transactions:2026-11-06`. */
+/** What the money side of the page shows, as it is written in a link: `transactions:2026-11-06`. */
 export type Page = "overview" | "transactions";
 
 export interface PanelView {
@@ -10,6 +10,8 @@ export interface PanelView {
 export interface ThreadSearch {
   item?: string;
   panel?: string;
+  /** On a phone the chat slides over the money. This opens it. */
+  chat?: "open";
 }
 
 const PAGES: readonly string[] = ["overview", "transactions"];
@@ -32,5 +34,6 @@ export function readSearch(search: Record<string, unknown>): ThreadSearch {
   const found: ThreadSearch = {};
   if (typeof search.item === "string") found.item = search.item;
   if (typeof search.panel === "string") found.panel = search.panel;
+  if (search.chat === "open") found.chat = "open";
   return found;
 }

@@ -8,21 +8,27 @@ import {
 } from "@tanstack/react-router";
 import { Layout } from "./components/layout";
 import { ThreadPage } from "./components/thread-page";
+import { Brand, TopBar } from "./components/top-bar";
 import { readSearch } from "./lib/panel";
 
 function NotFound() {
   return (
-    <main className="p-6 lg:col-span-2">
-      <h1 className="text-xl font-semibold">There is no page at this address</h1>
-      <Link
-        to="/t/$key"
-        params={{ key: "current" }}
-        search={{}}
-        className="text-cere underline underline-offset-2"
-      >
-        Go to this cycle
-      </Link>
-    </main>
+    <>
+      <TopBar>
+        <Brand />
+      </TopBar>
+      <main className="@container space-y-4 px-4 pt-5 lg:px-10 lg:pt-7">
+        <h1 className="headline">There is no page at this address</h1>
+        <Link
+          to="/t/$key"
+          params={{ key: "current" }}
+          search={{}}
+          className="inline-flex min-h-11 items-center font-medium underline underline-offset-4"
+        >
+          Go to this cycle
+        </Link>
+      </main>
+    </>
   );
 }
 

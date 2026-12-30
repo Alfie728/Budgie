@@ -27,7 +27,7 @@ One user per installation. The public repo works for anyone with a CommBank or U
 - CSV import, statement PDF enrichment, transactions from Up's API, and a synthetic generator that mimics both, including the posting lag.
 - Categorisation with corrections that stick.
 - Setup that detects income, commitments, savings transfers and one-offs, then proposes a budget and a savings goal.
-- Thread-per-cycle web app with a right panel, working on a phone.
+- Web app with the money in front and a chat thread for each cycle beside it, working on a phone.
 - A supervisor with five specialists: Spending, Subscriptions, Savings, Habits, Guides.
 - Habit cards, discovery of new patterns, suggestions, and the weekly reminder plan.
 - Subscription "to cancel" tracking, short-term and long-term goals, "what if" projections.
@@ -148,19 +148,20 @@ Plus status, confirmed date and version. Editing a card creates a new version.
 
 | Area | Shows |
 |---|---|
-| Left sidebar | A pinned Setup thread, then one thread per cycle, newest first |
-| Centre | The chat for that cycle |
-| Right panel | Opens when a card or link in the chat is clicked, like an artifact |
+| Top menu | Overview and Transactions. When a side column is hidden, the button that brings it back is here, at that column's end |
+| Left | The threads: a pinned Setup thread, then one per cycle, newest first. A button in its header, at the edge beside the money, hides it |
+| Centre | The panel: that cycle's money. A card or link in the chat opens its detail here |
+| Right | The chat for that cycle. A button in its header, at the edge beside the money, hides it |
 
 1. **A thread exists for every cycle from the first confirmed budget on**, created when first opened. The Overview steps back through earlier cycles (decision 144).
 2. **There is no free-floating chat.** A question that spans cycles is asked in the current thread, and the agent can see all history.
 3. **Cards are snapshots with an as-of date. The panel is live.**
 4. **The panel is read-only except for categories.** Budgets and goals change on the setup page or through chat, and habit cards through chat, always with confirmation (decision 143).
-5. **Opening a thread on a wide screen opens its Overview in the panel.**
+5. **Opening a thread opens its Overview** (decision 164).
 6. **Panel contents:** Overview (the budget table), Transactions for the cycle with the review queue, a habit card, the savings goal, the reminder plan, a cited guide.
 7. **Thread cards:** cycle opening, each import, the review, new pattern found, cycle close.
 8. **Old threads stay open to chat** (decision 149). Anything needing a decision appears in the current thread's latest review.
-9. **It must work on a phone**, with the panel as a slide-up sheet, because Telegram links open there.
+9. **It must work on a phone**, with the chat as a slide-up sheet, because Telegram links open there.
 
 ### Specialists
 
@@ -278,7 +279,7 @@ Every piece of the stack through Milestone 6, and the pieces already chosen for 
 | | Outside calls | `httpx`, a plain Telegram request, and `google-cloud-tasks` | 96 |
 | | Logs and errors | Built-in `logging` as JSON lines, Google's log and error services | 95 |
 | Web | App | Vite, React and TanStack Router, served by the backend | 86 |
-| | Components and styling | shadcn/ui and Tailwind 4 | 47, 92 |
+| | Components and styling | UI SDK and Tailwind 4 | 47, 92, 166 |
 | | Data | Generated types, `openapi-fetch` and TanStack Query | 89, 91 |
 | | Streams and answers | `eventsource-parser` and `react-markdown` | 47, 91 |
 | | Tools | `pnpm`, Node 26, `oxlint` and Prettier | 92 |
@@ -554,7 +555,7 @@ Every streamed response is server-sent events of six types. The shapes are defin
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/threads` | The sidebar: Setup, then each cycle with its dates, status and as-of date |
+| `GET /api/threads` | The list of threads: Setup, then each cycle with its dates, status and as-of date |
 | `GET /api/threads/{key}` | A thread's items and any pending pause. `key` is `setup`, `current` or a cycle's start date. Creates the thread on first open. |
 | `POST /api/threads/{key}/messages` | Send a message. Returns a stream. |
 | `POST /api/threads/{key}/uploads` | Attach files. Returns a stream of progress, then the import and review cards. |
@@ -580,7 +581,7 @@ Every streamed response is server-sent events of six types. The shapes are defin
 - **A card is a snapshot with an as-of date.** The panel is live.
 - **A link has three parts:** the thread, the item to scroll to, and what the panel shows. Example: `/t/2026-12-04?item=ti_8f3k&panel=habit:food-delivery`.
 
-| Telegram message | Scrolls to | Panel or sheet opens on |
+| Telegram message | Scrolls to | Panel shows |
 |---|---|---|
 | Export reminder | The composer | Nothing |
 | Review ready | The review card | Nothing |
@@ -590,10 +591,12 @@ Every streamed response is server-sent events of six types. The shapes are defin
 
 #### Layout
 
-- **Wide screen:** sidebar, chat and panel in three columns. Opening a thread opens its Overview in the panel.
-- **Phone:** the sidebar is a drawer and the panel is a sheet that slides up over the chat.
+- **Wide screen:** the threads on the left, the panel in the centre and the chat on the right (decision 164). The menu is over the panel. Each side has its own header and an edge to drag. Its button is fixed to that edge, just inside the column when it is open and just outside when it is hidden, so the column pushes it along. A double-click on the edge puts the column back to its usual width. The browser remembers what is hidden and how wide each side is. The money always keeps enough room for its menu, so in a narrow window the chat gives way first. A side slides as it opens or hides, and the money takes up its room in the same 0.3 seconds. A second press part way turns it round. With reduced motion on, it changes at once. The threads start hidden on a screen under 1280 pixels wide. The threads are the only way to change cycle here, except for cycles before the first budget, which have no thread. Buttons at the foot of the page lead to those.
+- **Phone:** the answer comes first, and the pages sit below it. The chat is a sheet that slides up over the money. A link to a chat item opens the sheet. A link that also names a page shows the page, with the chat one tap away.
+- **The dates move the whole page.** Choosing another cycle changes the money and the chat together. Dates before the first budget have no thread, so the chat stays where it was and names its own dates.
+- **Look:** dark blue, square corners and Archivo, a typeface served from the app itself. Dark only for now.
 - **Uploads:** the paperclip accepts a CSV and several PDFs at once. NetBank only exports CSV from a desktop browser, so weekly uploads happen on the laptop.
-- **Components:** shadcn/ui chat components, copied into the repo. No chat library. Fetching, the stream reader and markdown are decision 91.
+- **Components:** menus, dialogs and controls are UI SDK parts with our own styles (decision 166). The chat is our own. No chat library. Fetching, the stream reader and markdown are decision 91.
 
 ### Reminder pipeline
 
@@ -783,7 +786,7 @@ Budgie/
     tests/                 mirrors the modules, plus fixtures
     evals/                 dataset builders, evaluators, judges, recordings
       ragas/               RAGAS scoring, a separate environment with its own lock file
-  web/                     Vite, React and TanStack Router, built to static files: chat, cards, panel, sidebar, generated types
+  web/                     Vite, React and TanStack Router, built to static files: panel, chat, cards, generated types
   guides/                  corpus snapshot with licence and attribution per file
   data/                    gitignored: real files, backups
 ```
@@ -1385,21 +1388,31 @@ Designed on 2026-12-28. Budgie gets its web app. You can see each cycle against 
 
 #### What you see
 
-**Threads (decisions 144 and 149).** The sidebar has the pinned Setup thread, then one thread for each cycle since the budget was first confirmed. Before that, chat happens in the Setup thread and uses dates such as "in November".
+**Threads (decisions 144 and 149).** The list has the pinned Setup thread, then one thread for each cycle since the budget was first confirmed. Before that, chat happens in the Setup thread and uses dates such as "in November".
 
 - **You can chat in any thread, old or new.** "What happened" means that thread's cycle. "What's left", "can I afford" and "before payday" always mean today. Every figure names its dates or says "today", and a line above the box of an old thread links to the current one.
 - **A new thread does not remember the old ones.** That arrives with cycle summaries in Milestone 5.
 
-**The panel has two pages.** On a wide screen it sits beside the chat. On a phone-sized screen it is a sheet.
+**The panel has two pages.** On a wide screen it sits between the threads and the chat. On a phone-sized screen the chat is a sheet over it (decision 164).
 
 | Page | Shows |
 |---|---|
-| Overview | The budget table, safe-to-spend, savings progress, any low-cash warning, and when each bank was last updated |
+| Overview | Safe-to-spend, how it fell day by day, any low-cash warning with what to hold back, every budget line, savings progress, and when each bank was last updated |
 | Transactions | The cycle's rows with pending ones marked, and the review list. Tap a category to change it. |
 
 Arrows on the Overview step back through earlier cycles. Cycles before the first budget are counted back from payday, show spending only, and say "before your first budget". With no known payday they are calendar months, and the page says so (decision 162).
 
-**A finished cycle shows its budget table and savings, and no safe-to-spend.** A cycle that starts after the as-of date says there is no data yet, never $0 (decision 163).
+**A highlight means the figure needs attention (decision 165).**
+
+| Safe-to-spend | Looks like | Example |
+|---|---|---|
+| Fine | A plain figure | $605.70 to spend over 14 days, 8 left, $426.33 remaining |
+| Be careful | Yellow behind it, and a line saying why | $118.40 remaining. An even pace would leave $346.11, and half of that is $173.06. |
+| Over | Coral behind it, titled "Over what you can spend" | $64.20 over |
+
+**The daily line is worked out in the web app** from the cycle's own transactions. It starts at the pay for the cycle, plus or minus what was carried in, less savings, fixed bills and set-asides. It must end on the server's safe-to-spend, or it is not shown. A finished cycle has no line.
+
+**A finished cycle shows its budget table and savings, how far its day-to-day spending ended under or over budget, and no safe-to-spend.** With missing rows or missing last days it gives no result. A cycle that starts after the as-of date says there is no data yet, never $0 (decision 163).
 
 **One chat card** is built now, the result of a CommBank upload. An Up update posts no card. An empty chat offers a few example questions.
 
@@ -1681,7 +1694,7 @@ Each entry gives the choice, the alternatives considered, and why. Entries 1 to 
 15. **Plain SQL, integer cents, the category stored on the transaction, brand-level merchants.** *Alternatives:* an ORM (SQLModel); decimals; computing the category at query time; one merchant per description. *Why:* the tools are aggregate queries, evals check answers against SQL, and each choice keeps those queries simple and explainable. *Changed by decision 76: database access goes through SQLAlchemy. The rest stands.*
 16. **Habits come from open merchant types, discovery on the leftovers, and declared habits.** *Alternatives:* grouping by a model at interview time only; a fixed type list; clustering name embeddings. *Why:* a fixed list cannot cover a new hobby, interview-time grouping freezes membership and varies between runs, and embeddings add nothing at a few hundred merchants.
 17. **One user per installation, a public repo, and a synthetic demo.** *Alternatives:* a private tool; a hosted multi-user service. *Why:* it gives a link anyone can try, without holding strangers' bank data. *Revised by decision 38: there is no hosted demo.*
-18. **One thread per cycle, with a right panel.** *Alternatives:* chat only; chat plus fixed Overview and Transactions pages; a dashboard with chat in a side panel. *Why:* The owner's design. The thread is the record of a cycle, and the panel shows detail on demand.
+18. **One thread per cycle, with a right panel.** *Alternatives:* chat only; chat plus fixed Overview and Transactions pages; a dashboard with chat in a side panel. *Why:* The owner's design. The thread is the record of a cycle, and the panel shows detail on demand. *Decision 164 moves the panel to the centre and the chat to the right.*
 19. **Guides come from Moneysmart, cancelling is a tracked intention, and "what if" is a computed projection.** *Alternatives:* guides written by the owner; a cancel confirmation with no follow-up. *Why:* retrieval over a real corpus with checkable citations is worth showing, and confirming a charge has stopped is what makes cancelling useful. *Revised by decision 43: Moneysmart needs permission, so an open corpus is used.*
 20. **A fifth specialist, Habits, owns patterns, cards, suggestions and the reminder plan.** *Alternatives:* three specialists, with habit work unowned. *Why:* The owner's addition. It is the centre of the product.
 21. **One Habits specialist with generate, choose and check steps inside it.** *Alternatives:* a separate Suggestions specialist. *Why:* both need the same context and questions would not route cleanly. The split is recorded as an experiment to run against the same eval dataset.
@@ -1713,8 +1726,8 @@ Entries 31 onward come from the architecture session, also on 2026-12-12.
 44. **Twenty-three tools, and buttons that bypass the model.** No arithmetic is left to the model, write tools mirror the parts of the thing they change, and card and panel buttons call the backend directly. *Alternatives:* fewer, broader tools; routing button taps through chat. *Why:* each tool answers a question from the scope, a small write tool gives a readable approval card, and a tap is already a decision.
 45. **Habit cards, goals and routine live in Budgie's own tables.** A context block is built from them each turn. LangGraph's long-term store is not used. *Alternatives:* the store for all three; the store for routine only. *Why:* these are versioned records the panel and evals query. With 5 to 20 routine facts, searching can only lose to showing them all. The store is the option to revisit past about 50 free-form notes.
 46. **`thread_items` is the record of what the screen shows, and the checkpoint is the model's memory.** A cycle summary is written when a cycle closes. *Alternatives:* the checkpoint as the single record. *Why:* cards come from the upload graph, links need permanent ids, old cycles have no checkpoint, and summarising rewrites checkpoint state. *Changed by decisions 144 and 154: threads start at the first confirmed budget, and there is no in-thread summarising in Milestone 3.*
-47. **A six-event contract over server-sent events, with chat components owned in the repo.** TypeScript types are generated from the Python definitions. *Alternatives:* assistant-ui; LangChain's `useStream`; the Vercel AI SDK; CopilotKit. *Why:* the sidebar, cards and panel are custom under any library. `useStream` needs the Agent Server to load a saved thread, the AI SDK has no Python support, and CopilotKit is the heaviest. *Decision 89 names the tool that generates the types.*
-48. **Three columns on a wide screen, a drawer and a slide-up sheet on a phone, and links made of thread, item and panel.** A habit reminder's link opens the thread with that habit's sheet up. *Alternatives:* a link to the thread only; the habit card as its own page. *Why:* a reminder is about one habit, and swiping the sheet away leaves the user in the thread where they can reply.
+47. **A six-event contract over server-sent events, with chat components owned in the repo.** TypeScript types are generated from the Python definitions. *Alternatives:* assistant-ui; LangChain's `useStream`; the Vercel AI SDK; CopilotKit. *Why:* the sidebar, cards and panel are custom under any library. `useStream` needs the Agent Server to load a saved thread, the AI SDK has no Python support, and CopilotKit is the heaviest. *Decision 89 names the tool that generates the types. Decision 166 changes where the other components come from.*
+48. **Three columns on a wide screen, a drawer and a slide-up sheet on a phone, and links made of thread, item and panel.** A habit reminder's link opens the thread with that habit's sheet up. *Alternatives:* a link to the thread only; the habit card as its own page. *Why:* a reminder is about one habit, and swiping the sheet away leaves the user in the thread where they can reply. *Decision 164 changes the layout. The three-part links stand.*
 49. **The `nudges` table is the schedule, and every message is a row.** Both wordings are written and checked at plan time, the rules run in code when a row fires, and a row more than 30 minutes late is dropped. *Alternatives:* a scheduler library inside the backend; the server's cron. *Why:* a plan that can be read as rows, replayed in a test and traced to a card version. The worker container first chosen to fire the rows was replaced by Cloud Tasks in decision 56.
 50. **Reminder results and review choices are recorded in Postgres and mirrored to LangSmith as feedback on the plan's trace.** A feedback at plan time extends the trace to 180 days. *Alternatives:* LangSmith only; Postgres only. *Why:* the review needs these numbers to build the next plan, and a trace can expire before its result arrives. Postgres is the record and LangSmith is the lens.
 51. **Eleven eval datasets in three levels: single step, single turn and multi turn.** Pure code gets plain tests. Three synthetic personas, and a dev and test split. *Alternatives:* the four datasets in "LangSmith eval setup"; single-step and single-turn only (the agent's first list). *Why:* an eval belongs where the model decides something. The owner added the multi-turn level, which tests the one weakness subagents-as-tools is known for: a specialist remembers nothing between turns.
@@ -1844,6 +1857,9 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 161. **Milestone 3 is three tickets, and agents write all of it.** This is an exception to decision 104 for this milestone only, covering the agent, the tools and the eval logic. The owner approves paid runs, reviews the pull requests and marks the judge's mistakes. *Alternatives:* five smaller tickets; the owner writes the agent and tools by hand. *Why:* the owner's choice.
 162. **With no known payday, earlier cycles are calendar months, and the page says why.** This fills in decision 144. With a confirmed budget, earlier cycles count back from the first budget's own cycle. Without one, they count back from the largest regular pay found. *Alternatives:* show no earlier cycles until a payday is confirmed. *Why:* the owner's choice, in ticket #28. Someone with irregular income still sees "1–30 November: $1,840 spent" in place of nothing.
 163. **What is left is shown for the current cycle only, and a cycle newer than the data shows no figures.** A finished cycle keeps its budget table and savings. This applies decisions 145 and 149 to the Overview. Each import now stores the day it arrived, passed in by the caller, because the as-of date depends on it. A later export that ends on the same day counts as newer, since the days between were quiet. *Alternatives:* show what a finished cycle ended with; show the new cycle with nothing spent. *Why:* after an upload on 25 November, a cycle starting on 4 December has unknown spending, and $0 would read as none.
+164. **The money sits in the centre, with the threads on its left and the chat on its right. Either side can be hidden.** This changes decisions 18 and 48, which had the chat in the centre. A menu over the money has Overview and Transactions. One button for each side is fixed to the edge between it and the money, so it moves with the column. The threads choose the cycle, and buttons at the foot of the page lead to cycles from before the first budget (decision 144). The edges between the columns can be dragged. On a phone the money comes first, the chat slides up over it, and the dates open the list of threads. Choosing a cycle moves the money and the chat together. *Alternatives:* the chat in the centre and the panel on the right, as before; no threads column, with only the dates to choose a cycle; both buttons in one bar across the top, away from the columns they hide; the dates and their arrows in the menu too, which repeated the threads beside them; let the arrows move the money alone. *Why:* the owner's choice, first from mockups and then from the built page. The question asked most is what is safe to spend, and it was in the narrowest column. One set of dates for the page leaves no doubt which cycle a figure belongs to. Hiding a side gives its room to the money.
+165. **A highlight behind safe-to-spend means it needs attention, never that all is well.** Yellow means be careful: the cash check falls short, nothing is left, or less than half of what an even pace would leave. Coral means below zero. Words always say the same thing, because colour alone is not enough. The figure comes from the budget, so when the cash check falls short it is named "Left in your day-to-day budget" in place of "Safe to spend", with a line saying it may not all be safe to spend. *Alternatives:* a highlight on every figure, as before; a highlight only below zero; a fixed dollar limit. *Why:* the owner's choice. A mark that is always there says nothing. A pace fits any pay cycle and any income, where a dollar limit would need setting up. Half is a starting value.
+166. **Menus, dialogs and controls come from UI SDK (`@ui-sdk/react`), styled with Tailwind.** It replaces `radix-ui`. It handles keyboard use, focus and screen reader names, and brings no look of its own. Its agent bridge is not turned on, because that would let AI tools in the browser read the figures on screen. *Alternatives:* stay on Radix; copy styled shadcn/ui components. *Why:* the owner's choice. It is in beta, so the version is pinned exactly, and the app downloads about 50 KB more, 195 KB in place of 145, plus 14 KB for the phone sheet when it is first needed.
 
 ## Open questions
 
@@ -1893,6 +1909,7 @@ Every architecture item is decided (decisions 31 to 71), and Milestones 1 to 3 a
 - **Reminder and context settings:** the 30-minute lateness rule and three cycle summaries in the context block.
 - **Milestone 3 starting values:** 10 lookups for a question, 5 minutes before Up is fetched again, and re-reading at least 30 days of Up.
 - **Amounts you typed yourself:** settled by decision 150.
+- **When safe-to-spend is running low:** below half of an even pace (decision 165). Raise it if the warning comes too late, lower it if it shows most days.
 - **Fixed messages:** each one sets up the next when it fires, and each upload tops them up. If that proves fragile, Cloud Scheduler's three free jobs are the alternative.
 
 ### Product details left for setup or later

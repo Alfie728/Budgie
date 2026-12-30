@@ -1,7 +1,7 @@
 /** The app from its address bar down, with only the network replaced. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -13,6 +13,7 @@ import type {
   Transactions,
 } from "./api/client";
 import { makeRouter } from "./router";
+import { screenSize } from "./test-setup";
 
 const dates = {
   start: "2026-11-20",
@@ -198,27 +199,383 @@ describe("the thread page", () => {
 
   it("says when a link names no thread", async () => {
     open("/t/2020-01-01");
-    expect(await screen.findByText("There is no thread for that date.")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "This page can't be opened" })).toBeVisible();
+    expect(screen.getByText("There is no thread for that date.")).toBeVisible();
+  });
+});
+
+describe("moving around", () => {
+  it("moves the chat with the money when that cycle has a thread", async () => {
+    const past = { start: "2026-11-06", end: "2026-11-20", status: "finished" as const };
+    replies["/api/threads"] = {
+      as_of: "2026-11-25",
+      cycles: [
+        { key: "2026-11-20", start: "2026-11-20", end: "2026-12-04", status: "current" },
+        { key: "2026-11-06", ...past },
+      ],
+    };
+    replies["/api/threads/2026-11-06"] = { key: "2026-11-06", cycle: past, items: [] };
+    replies["/api/panel/transactions/2026-11-06"] = { ...transactions, ...past, rows: [] };
+    const history = open("/t/2026-11-20?panel=transactions");
+    await userEvent.click(await screen.findByRole("link", { name: "6 Nov – 19 Nov" }));
+    // The threads lead to every cycle here, so nothing else has to.
+    expect(screen.queryByRole("button", { name: /cycle/ })).toBeNull();
+    expect(await screen.findByText("Nothing has been said about this cycle yet.")).toBeVisible();
+    expect(history.location.href).toBe("/t/2026-11-06?panel=transactions");
+    await userEvent.click(screen.getByRole("link", { name: /20 Nov – 3 Dec/ }));
+    expect(await screen.findByText("Sample Cafe")).toBeVisible();
+    expect(history.location.pathname).toBe("/t/2026-11-20");
+  });
+
+  it("marks the page that is open", async () => {
+    open("/t/2026-11-20");
+    const link = await screen.findByRole("link", { name: "Transactions" });
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect(link).not.toHaveAttribute("aria-current");
+    await userEvent.click(link);
+    expect(await screen.findByRole("heading", { name: "Transactions" })).toBeVisible();
+    expect(link).toHaveAttribute("aria-current", "page");
+  });
+
+  it("does not claim a budget can be set on Setup yet", async () => {
+    replies["/api/threads/setup"] = { key: "setup", cycle: null, items: [] };
+    open("/t/setup");
+    expect(await screen.findByText("You can't set your budget here yet")).toBeVisible();
+    expect(screen.queryByText("Safe to spend")).toBeNull();
+  });
+
+  it("opens the money, not Setup, when there is no budget", async () => {
+    replies["/api/threads"] = { as_of: null, cycles: [] };
+    replies["/api/threads/current"] = { key: "setup", cycle: null, items: [] };
+    replies["/api/threads/setup"] = { key: "setup", cycle: null, items: [] };
+    replies["/api/panel/overview/current"] = {
+      ...dates,
+      as_of: null,
+      newest: null,
+      through: null,
+      previous: null,
+      basis: "calendar",
+      kind: "no_data",
+    } satisfies NoDataOverview;
+    const history = open("/");
+    expect(await screen.findByText("No transactions yet")).toBeVisible();
+    expect(history.location.href).toBe("/t/setup?panel=overview");
+  });
+
+  it("slides a linked chat item over the money on a phone", async () => {
+    screenSize.wide = false;
+    const history = open("/t/2026-11-20?item=ti_2");
+    const chat = await screen.findByRole("dialog", { name: "Chat" });
+    expect(await within(chat).findByText("$41.20 so far.")).toBeVisible();
+    await userEvent.click(within(chat).getByRole("button", { name: "Close" }));
+    expect(history.location.href).toBe("/t/2026-11-20");
+  });
+
+  it("shows the page first on a phone when a link names one, with the item a tap away", async () => {
+    screenSize.wide = false;
+    open("/t/2026-11-20?item=ti_2&panel=transactions");
+    expect(await screen.findByText("Sample Cafe")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(await screen.findByRole("button", { name: "Open the chat" }));
+    const chat = await screen.findByRole("dialog", { name: "Chat" });
+    const answer = await within(chat).findByText("$41.20 so far.");
+    expect(answer.closest("li")).toHaveAttribute("aria-current", "true");
+  });
+});
+
+describe("the side columns", () => {
+  it("hide and come back, and stay as they were left", async () => {
+    open("/t/2026-11-20");
+    const threads = await screen.findByRole("navigation", { name: "Threads" });
+    expect(await within(threads).findByRole("link", { name: /20 Nov – 3 Dec/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Hide threads" }));
+    // The same button brings it back, so it keeps the focus.
+    expect(screen.getByRole("button", { name: "Show threads" })).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "Hide chat" }));
+    expect(screen.getByRole("button", { name: "Show chat" })).toHaveFocus();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
+      expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
+    });
+
+    cleanup();
+    open("/t/2026-11-20");
+    expect(
+      await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Threads" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Show threads" }));
+    expect(screen.getByRole("button", { name: "Hide threads" })).toHaveFocus();
+    expect(await screen.findByRole("navigation", { name: "Threads" })).toBeVisible();
+  });
+
+  it("shows a hidden chat for a link to something in it", async () => {
+    localStorage.setItem("budgie:chat", "closed");
+    const history = open("/t/2026-11-20?item=ti_2&panel=transactions");
+    expect(await screen.findByText("$41.20 so far.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Hide chat" }));
+    await vi.waitFor(() => expect(screen.queryByText("$41.20 so far.")).toBeNull());
+    expect(history.location.href).toBe("/t/2026-11-20?panel=transactions");
+  });
+});
+
+describe("a failed refresh", () => {
+  it("says when the list of cycles cannot load, and still shows the money", async () => {
+    delete replies["/api/threads"];
+    open("/t/2026-11-20");
+    expect(await screen.findByText("Your cycles could not be loaded.")).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+    ).toBeVisible();
+  });
+
+  it("keeps the chat and the dates on screen", async () => {
+    open("/t/2026-11-20");
+    expect(await screen.findByText("$41.20 so far.")).toBeVisible();
+    delete replies["/api/threads/2026-11-20"];
+    window.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.getByText("$41.20 so far.")).toBeVisible();
+    expect(screen.getByText(/Until payday, Friday 4 December/)).toBeVisible();
   });
 });
 
 describe("the Overview", () => {
+  const lineOf = (name: string) => screen.getByText(name).closest("li");
+
   it("shows every figure with its dates", async () => {
     open("/t/2026-11-20");
     expect((await screen.findAllByText("$212.40"))[0]).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Left in your day-to-day budget" })).toBeVisible();
     expect(screen.getByText(/As of 25 Nov 2026\. Newest transaction 24 Nov\./)).toBeVisible();
-    // Days left count from today, and the marks stop at the last day with data.
-    expect(screen.getByRole("img", { name: "6 of 14 days left in this cycle" })).toBeVisible();
-    const row = screen.getByRole("row", { name: /Groceries/ });
-    expect(
-      within(row)
-        .getAllByRole("cell")
-        .map((cell) => cell.textContent),
-    ).toEqual(["$250.00", "$310.50", "−$60.50over"]);
-    expect(screen.getByRole("row", { name: /Rent.*1 charge not seen/ })).toBeVisible();
+    // Days left count from today, not from the last day with data.
+    expect(screen.getByText("Until payday, Friday 4 December. 6 days left.")).toBeVisible();
+    expect(lineOf("Groceries")).toHaveTextContent("$60.50 over$310.50 of $250.00");
+    expect(lineOf("Rent or mortgage")).toHaveTextContent("$780.00$0.00 of $780.00");
+    expect(lineOf("Rent or mortgage")).toHaveTextContent("1 charge not seen");
     expect(screen.queryByText("Everything else")).toBeNull();
-    expect(screen.getByText("$50.00 of $200.00")).toBeVisible();
-    expect(screen.getByText("You may run low before payday")).toBeVisible();
+    expect(lineOf("Saved this cycle")).toHaveTextContent("$50.00Target $200.00");
+    expect(screen.getByText("$150.00 to go")).toBeVisible();
+    expect(screen.getByRole("progressbar", { name: "Savings this cycle" })).toHaveAttribute(
+      "aria-valuenow",
+      "25",
+    );
+  });
+
+  it("shows how safe to spend is worked out", async () => {
+    open("/t/2026-11-20");
+    const how = await screen.findByRole("button", { name: "How this is worked out" });
+    expect(screen.queryByText("Overspent last cycle")).toBeNull();
+    await userEvent.click(how);
+    expect(screen.getByText("Overspent last cycle").closest("div")).toHaveTextContent("−$15.00");
+  });
+
+  describe("the highlight", () => {
+    const showWith = (more: Partial<BudgetOverview>) => {
+      replies["/api/panel/overview/2026-11-20"] = { ...budget, cash: null, ...more };
+      open("/t/2026-11-20");
+    };
+    const safe = budget.safe_to_spend;
+    if (!safe) throw new Error("The sample has a figure");
+    const figure = async (text: string) =>
+      (await screen.findAllByText(text)).find((found) => found.hasAttribute("data-mood"));
+
+    it("is absent on a good day", async () => {
+      showWith({});
+      expect(await figure("$212.40")).toHaveAttribute("data-mood", "fine");
+      expect(screen.getByRole("heading", { name: "Safe to spend" })).toBeVisible();
+      expect(screen.queryByText(/Running low/)).toBeNull();
+    });
+
+    it("is yellow when little is left, and says so in words", async () => {
+      showWith({ safe_to_spend: { ...safe, remaining: 4000, spent: 48290 } });
+      expect(await figure("$40.00")).toHaveAttribute("data-mood", "low");
+      expect(screen.getByText("Running low, with 6 days still to go.")).toBeVisible();
+    });
+
+    it("is red below zero", async () => {
+      showWith({ safe_to_spend: { ...safe, remaining: -6420, spent: 58710 } });
+      expect(await figure("$64.20")).toHaveAttribute("data-mood", "over");
+      expect(screen.getByRole("heading", { name: "Over what you can spend" })).toBeVisible();
+      expect(screen.getByText(/Payday is Friday 4 December/)).toBeVisible();
+    });
+  });
+
+  describe("the cash warning", () => {
+    const cash = budget.cash;
+    if (!cash) throw new Error("The sample has a projection");
+    const cut = { slug: "groceries", speed: "now" as const, effective: "2026-11-26" };
+
+    it("does not call the figure safe when the account may not cover it", async () => {
+      open("/t/2026-11-20");
+      expect(
+        await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+      ).toBeVisible();
+      expect(screen.getByText("It may not all be safe to spend.")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "How this is worked out" }));
+      expect(screen.queryByText("Safe to spend")).toBeNull();
+      expect(screen.getAllByText("Left in your day-to-day budget")).toHaveLength(2);
+    });
+
+    it("does not say the account falls short when it only dips under the buffer", async () => {
+      open("/t/2026-11-20");
+      expect(await screen.findByText("You may run low before payday")).toBeVisible();
+      expect(
+        screen.getByText(
+          "After you spend the rest of your budget, your account would have $40.00 left just before Fri 4 Dec. That is $60.00 under your $100.00 minimum balance.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText(/less on/)).toBeNull();
+    });
+
+    it("says what to hold back, and what that leaves short", async () => {
+      replies["/api/panel/overview/2026-11-20"] = {
+        ...budget,
+        cash: {
+          ...cash,
+          charges: 1000,
+          balance: -10000,
+          gap: 20000,
+          cuts: [
+            { ...cut, cents: 5000 },
+            { ...cut, cents: 2210 },
+            { slug: "rent_or_mortgage", speed: "next_bill", effective: "2026-12-01", cents: 1495 },
+          ],
+          uncovered: 11295,
+        },
+      } satisfies BudgetOverview;
+      open("/t/2026-11-20");
+      expect(await screen.findByText("You may run out of money before payday")).toBeVisible();
+      expect(
+        screen.getByText(
+          /^After you pay your bills and spend the rest of your budget, your account would be \$100\.00 overdrawn/,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByText(
+          "To get closer, spend $72.10 less on Groceries, and stop the $14.95 Rent or mortgage payment due 1 Dec. You would still be $112.95 short.",
+        ),
+      ).toBeVisible();
+    });
+  });
+
+  describe("how long the figure lasts", () => {
+    const showWith = (more: Partial<BudgetOverview>) => {
+      replies["/api/panel/overview/2026-11-20"] = { ...budget, ...more };
+      open("/t/2026-11-20");
+    };
+
+    it("is this cycle when the budget is shorter than the pay", async () => {
+      showWith({ next_payday: "2026-12-11" });
+      expect(
+        await screen.findByText(
+          "Until this cycle ends on Thursday 3 December. Payday is Friday 11 December.",
+        ),
+      ).toBeVisible();
+    });
+
+    it("does not count down to a payday that has passed since the last data", async () => {
+      showWith({ next_payday: "2026-11-26" });
+      expect(await screen.findByText(/^Payday was due on Thursday 26 November\./)).toBeVisible();
+      expect(screen.queryByText(/Until payday/)).toBeNull();
+    });
+  });
+
+  it("leaves out bills it is too late to stop, and names cuts that wait for the next cycle", async () => {
+    const cash = budget.cash;
+    if (!cash) throw new Error("The sample has a projection");
+    const cut = { slug: "groceries", speed: "now" as const, effective: "2026-11-26", cents: 3000 };
+    replies["/api/panel/overview/2026-11-20"] = {
+      ...budget,
+      cash: {
+        ...cash,
+        gap: 9000,
+        cuts: [
+          cut,
+          // Today is 27 November, two days after the last data.
+          { slug: "rent_or_mortgage", speed: "next_bill", effective: "2026-11-26", cents: 1000 },
+          { ...cut, effective: "2026-12-04", cents: 5000 },
+        ],
+        uncovered: 0,
+      },
+    } satisfies BudgetOverview;
+    open("/t/2026-11-20");
+    expect(
+      await screen.findByText(
+        "To get closer, spend $30.00 less on Groceries and $50.00 less on Groceries after 3 Dec. You would still be $10.00 short.",
+      ),
+    ).toBeVisible();
+  });
+
+  describe("the daily line", () => {
+    const groceries = { slug: "groceries", name: "Groceries", group: "Food" };
+    const chart = { name: /^Money for day-to-day spending: \$522\.90/ };
+
+    it("runs from the money after bills to safe to spend", async () => {
+      replies["/api/panel/transactions/2026-11-20"] = {
+        ...transactions,
+        rows: [{ ...cafe, category: "groceries", amount: -31050 }],
+        categories: [groceries],
+      };
+      open("/t/2026-11-20");
+      const found = await screen.findByRole("img", chart);
+      expect(found).toHaveAccessibleName(/\$212\.40 at the end of 25 Nov/);
+      // The data stops before today, so the end of the line is not called today.
+      expect(within(found).getByText("Data to 25 Nov")).toBeInTheDocument();
+    });
+
+    it("stays hidden when the rows do not add up to safe to spend", async () => {
+      open("/t/2026-11-20");
+      expect(
+        await screen.findByRole("heading", { name: "Left in your day-to-day budget" }),
+      ).toBeVisible();
+      await screen.findByRole("button", { name: "How this is worked out" });
+      expect(screen.queryByRole("img", chart)).toBeNull();
+    });
+  });
+
+  describe("a finished cycle", () => {
+    const finished: BudgetOverview = {
+      ...budget,
+      start: "2026-11-06",
+      end: "2026-11-20",
+      status: "finished",
+      through: "2026-11-19",
+      previous: null,
+      next: "2026-11-20",
+      next_payday: null,
+      safe_to_spend: null,
+      cash: null,
+    };
+
+    it("shows how it ended, and nothing to spend", async () => {
+      replies["/api/panel/overview/2026-11-20"] = finished;
+      open("/t/2026-11-20");
+      expect(await screen.findByText("Over your day-to-day budget")).toBeVisible();
+      expect(screen.getByText("$60.50")).toHaveAttribute("data-mood", "fine");
+      expect(screen.getByText("Finished cycle, 6 Nov – 19 Nov")).toBeVisible();
+      expect(screen.queryByText("Safe to spend")).toBeNull();
+    });
+
+    it("gives no result when its first days are missing", async () => {
+      replies["/api/panel/overview/2026-11-20"] = { ...finished, data_from: "2026-11-09" };
+      open("/t/2026-11-20");
+      expect(await screen.findByText("This cycle is incomplete")).toBeVisible();
+      expect(screen.getByText(/Your history starts on 9 Nov/)).toBeVisible();
+      expect(screen.queryByText(/your day-to-day budget/)).toBeNull();
+    });
+
+    it("gives no result when its last days are missing", async () => {
+      replies["/api/panel/overview/2026-11-20"] = { ...finished, as_of: "2026-11-17" };
+      open("/t/2026-11-20");
+      expect(await screen.findByText("This cycle is incomplete")).toBeVisible();
+      expect(screen.queryByText(/your day-to-day budget/)).toBeNull();
+    });
   });
 
   it("explains a withheld figure instead of showing zero", async () => {
@@ -232,7 +589,8 @@ describe("the Overview", () => {
     open("/t/2026-11-20");
     expect(await screen.findByText("Safe to spend is hidden")).toBeVisible();
     expect(screen.getByText(/no rows between 21 Nov and 24 Nov/)).toBeVisible();
-    expect(screen.queryByText("Until payday on 4 Dec")).toBeNull();
+    expect(screen.queryByText(/Until payday/)).toBeNull();
+    expect(screen.queryByText("$0.00")).toBeNull();
   });
 
   it("steps back to spending only, and says why", async () => {
@@ -252,17 +610,20 @@ describe("the Overview", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Earlier cycle" }));
     expect(await screen.findByText("Before your first budget")).toBeVisible();
     expect(history.location.search).toContain("2026-11-06");
-    expect(screen.getByRole("button", { name: "Earlier cycle" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Earlier cycle" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.queryByText("Savings")).toBeNull();
   });
 
   it("keeps figures on screen when a refresh fails, and says so", async () => {
     open("/t/2026-11-20");
-    expect(await screen.findByText("Until payday on 4 Dec")).toBeVisible();
+    expect(await screen.findByText(/Until payday, Friday 4 December/)).toBeVisible();
     delete replies["/api/panel/overview/2026-11-20"];
     window.dispatchEvent(new Event("visibilitychange"));
     expect(await screen.findByRole("alert")).toBeVisible();
-    expect(screen.getByText("Until payday on 4 Dec")).toBeVisible();
+    expect(screen.getByText(/Until payday, Friday 4 December/)).toBeVisible();
   });
 
   it("names missing dates on a line that adds up over several cycles", async () => {

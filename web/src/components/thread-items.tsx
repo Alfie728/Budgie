@@ -23,8 +23,8 @@ export function ThreadItems({
           id={item.id}
           aria-current={item.id === linked ? "true" : undefined}
           className={cn(
-            "rounded-xl",
-            item.id === linked && "outline-2 outline-offset-6 outline-wing",
+            "rounded-xs",
+            item.id === linked && "outline-2 outline-offset-6 outline-trend",
           )}
         >
           <Content item={item} />
@@ -38,15 +38,15 @@ function Content({ item: { content, as_of } }: { item: ThreadItem }) {
   switch (content.kind) {
     case "question":
       return (
-        <p className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-perch px-4 py-2.5 whitespace-pre-wrap">
+        <p className="ml-auto w-fit max-w-[85%] rounded-xs bg-bubble px-4 py-2.5 wrap-anywhere whitespace-pre-wrap">
           {content.text}
         </p>
       );
     case "answer":
-      return <p className="max-w-[65ch] whitespace-pre-wrap">{content.text}</p>;
+      return <p className="max-w-[65ch] wrap-anywhere whitespace-pre-wrap">{content.text}</p>;
     case "import":
       return (
-        <section className="rounded-xl border border-line p-4 text-sm">
+        <section className="rounded-xs border border-edge bg-card p-4 text-sm">
           <h3 className="font-semibold">
             {content.already_imported
               ? "File already added"
