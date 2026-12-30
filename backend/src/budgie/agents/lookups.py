@@ -441,7 +441,7 @@ def safe_to_spend(session: Session, account: int, today: date) -> SafeToSpend:
     now = _now(session, account, today)
     shared = SafeToSpend(as_of=now.as_of, today=today, missing=now.missing)
     figures = now.figures
-    if figures is None or figures.safe_to_spend is None:
+    if figures is None or figures.safe_to_spend is None or now.outdated:
         return shared
     safe, cash = figures.safe_to_spend, figures.projection
     short = bool(cash and cash.gap)
@@ -686,21 +686,31 @@ def recurring_items(
     unsure: list[RecurringItem] = []
     a_year = 0
     report = recurring.detect(session, account, as_of)
+    paid = {
+        (row.merchant_id, row.amount_cents > 0): row.posted_date
+        for row in sorted(
+            ledger.movements(session, account, through=as_of), key=lambda r: r.posted_date
+        )
+    }
     for item in sorted(report.items, key=lambda i: (i.next_due, i.name)):
         # The code says "commitment" for what people call a bill.
         named: RecurringKind = "bill" if item.kind == "commitment" else item.kind
         if kind and named != kind:
             continue
-        missed = item.missed_in_a_row
-        waiting = item.next_due <= as_of
+        # A bill that moved to another day misses its old dates, and is still being paid.
+        last = max(item.last, paid.get((item.merchant_id, named == "income"), item.last))
+        missed = item.missed_since(last)
+        moved = item.missed_since(item.last) > missed
+        due = None if moved or missed > 1 else item.next_due
+        waiting = due is not None and due <= today
         row = RecurringItem(
             name=item.name,
             kind=named,
             how_often=item.rhythm,
             usual_amount=dollars(item.amount),
-            last_paid=item.last,
-            next_due=None if waiting or missed > 1 else item.next_due,
-            due_but_not_seen_yet=item.next_due if waiting and missed <= 1 else None,
+            last_paid=last,
+            next_due=None if waiting else due,
+            due_but_not_seen_yet=due if waiting else None,
             new_price=None if item.new_price is None else dollars(item.new_price),
             missed_in_a_row=missed or None,
             confirmed=item.accepted,

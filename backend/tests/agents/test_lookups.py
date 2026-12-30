@@ -1,7 +1,7 @@
 """The figures the lookups give Claude, against the pages' own figures and sums done by hand."""
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -9,7 +9,7 @@ from langsmith import Client
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from budgie import accounts, config, cycles, ledger, money, recurring
+from budgie import accounts, categorise, config, cycles, ledger, money, recurring
 from budgie.agents import Chat, Tracing, Turn
 from budgie.agents.results import dollars
 from budgie.cycles.calendar import Rhythm
@@ -341,32 +341,64 @@ def test_regular_payments_are_listed_and_totalled(look: Any) -> None:
     assert short["total_a_year"] == "$21,483.04"
 
 
-def test_a_new_price_counts_and_a_bill_that_stopped_does_not(
-    look: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_new_price_counts_in_the_totals(look: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     detect = recurring.detect
-    since: dict[str, dict[str, Any]] = {
-        "Example Streaming": {"new_price": 2299},
-        "Sample Music Co": {"missed": (date(2026, 10, 17), TODAY)},
-        "Example Gym": {"last": date(2026, 11, 4), "missed": (date(2026, 11, 11), TODAY)},
-        "Example Realty": {"last": date(2026, 11, 7), "missed": (date(2026, 11, 21),)},
-    }
 
-    def changed(session: Session, account: int, as_of: date) -> recurring.Detection:
+    def dearer(session: Session, account: int, as_of: date) -> recurring.Detection:
         report = detect(session, account, as_of)
-        items = tuple(i.model_copy(update=since.get(i.name, {})) for i in report.items)
+        items = tuple(
+            i.model_copy(update={"new_price": 2299}) if i.name == "Example Streaming" else i
+            for i in report.items
+        )
         return report.model_copy(update={"items": items})
 
-    monkeypatch.setattr(recurring, "detect", changed)
-    result = look("list_recurring").result
-    (gym,) = result["may_have_stopped"]["items"]
-    assert (gym["name"], gym["missed_in_a_row"]) == ("Example Gym", 2) and "next_due" not in gym
+    monkeypatch.setattr(recurring, "detect", dearer)
+    result = look("list_recurring", kind="subscription").result
+    # 12 x (4.49 + 22.99 + 13.99)
+    assert result["total_a_year"] == "$497.64"
+
+
+def test_a_bill_that_stopped_is_told_from_one_that_moved_day(engine: Engine, memory: Any) -> None:
+    weeks = [date(2026, 9, 2) + timedelta(weeks=n) for n in range(13)]
+    paid = [(day, "Club", 10) for day in weeks if day <= date(2026, 10, 14)]
+    paid += [(day, "Dance", 20) for day in weeks if day <= date(2026, 11, 11)]
+    # From Wednesdays to Sundays.
+    paid += [
+        (day if day <= date(2026, 10, 14) else day - timedelta(days=3), "Pool", 40) for day in weeks
+    ]
+    # Something every day, so that a missing payment is known to be missing.
+    paid += [(date(2026, 9, 1) + timedelta(days=n), "Shop", 1 + n % 7) for n in range(86)]
+    left, rows = 10000, ['"Transaction Date","Description","Amount","Balance"']
+    for day, name, cost in sorted(paid):
+        left -= cost
+        rows.insert(
+            1,
+            f'"{day:%d/%m/%Y}","Direct Debit 000001 Sample {name}","-{cost}.00","{left}.00"',
+        )
+    with Session(engine) as session, session.begin():
+        account = accounts.create(session)
+        ledger.import_file(session, account, "\n".join(rows).encode(), received_on=TODAY)
+        categorise.run(session, account)
+        for item in recurring.detect(session, account, date(2026, 10, 1)).items:
+            if item.name != "Sample Shop":
+                recurring.confirm(session, account, item)
+    model = ScriptedChat(script=[Reply(calls=(("list_recurring", {}),)), Reply(text="Done.")])
+    (step,) = answer(Chat(engine, memory, model), account, None, "Bills?").steps
+    result: Any = step.result
+    (club,) = result["may_have_stopped"]["items"]
+    assert (club["name"], club["last_paid"]) == ("Sample Club", "2026-10-14")
+    # 21 and 28 October, 4, 11 and 18 November. 25 November could still be on its way.
+    assert club["missed_in_a_row"] == 5 and "next_due" not in club
     items = {item["name"]: item for item in result["regular"]["items"]}
-    # Missed once could be a late payment. Sample Music Co was paid after it missed one.
-    assert items["Example Realty"]["missed_in_a_row"] == 1
-    assert items["Sample Music Co"]["missed_in_a_row"] == 1
-    # 26 x 780.00 + 12 x (4.49 + 22.99 + 13.99)
-    assert result["total_a_year"] == "$20,777.64"
+    assert set(items) == {"Sample Dance", "Sample Pool"}
+    # Missed once could be a late payment.
+    assert items["Sample Dance"]["missed_in_a_row"] == 1
+    # The day it moved to is not known to the schedule, so no due date is given.
+    pool = items["Sample Pool"]
+    assert pool["last_paid"] == "2026-11-22" and "missed_in_a_row" not in pool
+    assert "next_due" not in pool and "due_but_not_seen_yet" not in pool
+    # 52 x (20.00 + 40.00)
+    assert result["total_a_year"] == "$3,120.00"
 
 
 def another(engine: Engine, rhythm: Rhythm, today: date = TODAY) -> int:
@@ -422,7 +454,8 @@ def test_a_payday_since_the_last_data_is_not_guessed_past(engine: Engine, memory
             "Budgie's data stops on 30 November 2026, before the payday on 1 December 2026, so "
             "what is left since then is not known."
         ]
-    assert "affordable" not in results[0] and "expected_balance" not in results[1]
+    # Not one figure, because each would be from before the payday.
+    assert "affordable" not in results[0] and "$" not in str(results[1:])
 
 
 def test_a_change_of_pay_rhythm_counts_in_the_new_cycles(engine: Engine, memory: Any) -> None:

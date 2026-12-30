@@ -40,10 +40,9 @@ class Item(Schedule):
         """Someone confirmed it, and nothing since has put it in doubt."""
         return self.confirmed and not self.needs_review
 
-    @property
-    def missed_in_a_row(self) -> int:
-        """How many due dates have gone by unpaid since the last payment."""
-        return sum(due > self.last for due in self.missed)
+    def missed_since(self, paid: date) -> int:
+        """How many due dates have gone by unpaid after `paid`."""
+        return sum(due > paid for due in self.missed)
 
     @property
     def a_year(self) -> int:
