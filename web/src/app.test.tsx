@@ -8,6 +8,8 @@ import type {
   BudgetOverview,
   NoDataOverview,
   SpendingOverview,
+  Step,
+  StreamEvent,
   ThreadView,
   TransactionRow,
   Transactions,
@@ -125,6 +127,7 @@ const transactions: Transactions = {
 const thread: ThreadView = {
   key: "2026-11-20",
   cycle: { start: "2026-11-20", end: "2026-12-04", status: "current" },
+  can_ask: true,
   items: [
     { id: "ti_1", as_of: null, content: { kind: "question", text: "What did I spend on tea?" } },
     {
@@ -138,10 +141,25 @@ const thread: ThreadView = {
 let replies: Record<string, unknown>;
 let sent: { method: string; path: string; body: unknown }[];
 let refusal: { status: number; detail: string } | null;
+/** The answer to a question, sent an event at a time by the test. */
+let incoming: ReturnType<typeof stream>;
+
+function stream() {
+  const bytes = new TextEncoder();
+  let to: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start: (controller) => void (to = controller) });
+  return {
+    body,
+    send: (event: StreamEvent) => to.enqueue(bytes.encode(`data: ${JSON.stringify(event)}\n\n`)),
+    end: () => to.close(),
+    cut: () => to.error(new TypeError("network error")),
+  };
+}
 
 beforeEach(() => {
   sent = [];
   refusal = null;
+  incoming = stream();
   replies = {
     "/api/threads": {
       as_of: "2026-11-25",
@@ -157,6 +175,7 @@ beforeEach(() => {
     if (request.method !== "GET") {
       sent.push({ method: request.method, path, body: await request.json() });
       if (refusal) return Response.json({ detail: refusal.detail }, { status: refusal.status });
+      if (path.endsWith("/messages")) return new Response(incoming.body);
       return new Response(null, { status: 204 });
     }
     return path in replies
@@ -190,13 +209,6 @@ describe("the thread page", () => {
     expect(await screen.findByText("Sample Cafe")).toBeVisible();
   });
 
-  it("has no chat box and no attach button yet", async () => {
-    open("/t/2026-11-20");
-    await screen.findByText("What did I spend on tea?");
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /attach|send/i })).toBeNull();
-  });
-
   it("says when a link names no thread", async () => {
     open("/t/2020-01-01");
     expect(await screen.findByRole("heading", { name: "This page can't be opened" })).toBeVisible();
@@ -214,7 +226,12 @@ describe("moving around", () => {
         { key: "2026-11-06", ...past },
       ],
     };
-    replies["/api/threads/2026-11-06"] = { key: "2026-11-06", cycle: past, items: [] };
+    replies["/api/threads/2026-11-06"] = {
+      key: "2026-11-06",
+      cycle: past,
+      items: [],
+      can_ask: true,
+    };
     replies["/api/panel/transactions/2026-11-06"] = { ...transactions, ...past, rows: [] };
     const history = open("/t/2026-11-20?panel=transactions");
     await userEvent.click(await screen.findByRole("link", { name: "6 Nov – 19 Nov" }));
@@ -238,7 +255,7 @@ describe("moving around", () => {
   });
 
   it("does not claim a budget can be set on Setup yet", async () => {
-    replies["/api/threads/setup"] = { key: "setup", cycle: null, items: [] };
+    replies["/api/threads/setup"] = { key: "setup", cycle: null, items: [], can_ask: true };
     open("/t/setup");
     expect(await screen.findByText("You can't set your budget here yet")).toBeVisible();
     expect(screen.queryByText("Safe to spend")).toBeNull();
@@ -246,8 +263,8 @@ describe("moving around", () => {
 
   it("opens the money, not Setup, when there is no budget", async () => {
     replies["/api/threads"] = { as_of: null, cycles: [] };
-    replies["/api/threads/current"] = { key: "setup", cycle: null, items: [] };
-    replies["/api/threads/setup"] = { key: "setup", cycle: null, items: [] };
+    replies["/api/threads/current"] = { key: "setup", cycle: null, items: [], can_ask: true };
+    replies["/api/threads/setup"] = { key: "setup", cycle: null, items: [], can_ask: true };
     replies["/api/panel/overview/current"] = {
       ...dates,
       as_of: null,
@@ -338,7 +355,7 @@ describe("a failed refresh", () => {
     expect(await screen.findByText("$41.20 so far.")).toBeVisible();
     delete replies["/api/threads/2026-11-20"];
     window.dispatchEvent(new Event("visibilitychange"));
-    await vi.waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByText(/^Opening/)).toBeNull());
     await new Promise((done) => setTimeout(done, 50));
     expect(screen.getByText("$41.20 so far.")).toBeVisible();
     expect(screen.getByText(/Until payday, Friday 4 December/)).toBeVisible();
@@ -704,5 +721,228 @@ describe("changing a category", () => {
     expect(sent).toEqual([
       { method: "PATCH", path: "/api/merchants/3/category", body: { category: "shopping" } },
     ]);
+  });
+});
+
+describe("asking a question", () => {
+  const question = (id: string, text: string) => ({
+    id,
+    as_of: null,
+    content: { kind: "question" as const, text },
+  });
+  const reply = (id: string, text: string, outcome: "answered" | "failed" | "withheld") => ({
+    id,
+    as_of: null,
+    content: { kind: "answer" as const, text, outcome, steps: [] as Step[] },
+  });
+  const looked: Step = {
+    tool: "get_spending",
+    inputs: {},
+    result: null,
+    ended: "ok",
+    words: "Your spending on Eating out, 20 – 25 November 2026: $84.73",
+  };
+  const done = (text: string, steps: Step[] = [looked]): StreamEvent => ({
+    type: "done",
+    id: "ti_9",
+    text,
+    outcome: "answered",
+    steps,
+    specialists: [],
+  });
+  const box = () => screen.findByRole("textbox", { name: "Ask about your money" });
+  const saved = (...items: ThreadView["items"]) => {
+    replies["/api/threads/2026-11-20"] = { ...thread, items };
+  };
+
+  it("streams the answer, then shows how it was worked out", async () => {
+    open("/t/2026-11-20");
+    await userEvent.type(await box(), "What about eating out?{Enter}");
+    expect(await screen.findByText("What about eating out?")).toBeVisible();
+    expect(await box()).toHaveValue("");
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        path: "/api/threads/2026-11-20/messages",
+        body: { text: "What about eating out?" },
+      },
+    ]);
+    incoming.send({ type: "status", text: "Adding up your spending" });
+    expect(await screen.findByText("Adding up your spending")).toHaveRole("status");
+    // One question at a time, and the next one can be typed meanwhile.
+    await userEvent.type(await box(), "And groceries?{Enter}");
+    expect(sent).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("data-disabled");
+    incoming.send({ type: "token", text: "You spent ", attempt: 1 });
+    incoming.send({ type: "token", text: "**$84.73**", attempt: 1 });
+    expect(await screen.findByText("$84.73")).toBeVisible();
+    const whole = reply("ti_9", "You spent **$84.73**.", "answered");
+    whole.content.steps = [looked];
+    saved(...thread.items, question("ti_8", "What about eating out?"), whole);
+    incoming.send(done("You spent **$84.73**."));
+    incoming.end();
+    await userEvent.click(await screen.findByRole("button", { name: "How I worked this out" }));
+    expect(screen.getByText(looked.words)).toBeVisible();
+    expect(screen.getAllByText("What about eating out?")).toHaveLength(1);
+    expect(await box()).toHaveValue("And groceries?");
+    expect(screen.getByText("The answer is ready.")).toHaveRole("status");
+  });
+
+  it("replaces the first try with the second", async () => {
+    open("/t/2026-11-20");
+    await userEvent.type(await box(), "And now?{Enter}");
+    incoming.send({ type: "token", text: "First try", attempt: 1 });
+    expect(await screen.findByText("First try")).toBeVisible();
+    incoming.send({ type: "token", text: "", attempt: 2 });
+    incoming.send({ type: "status", text: "Checking the figures again" });
+    await vi.waitFor(() => expect(screen.queryByText("First try")).toBeNull());
+    incoming.send({ type: "token", text: "Second try", attempt: 2 });
+    expect(await screen.findByText("Second try")).toBeVisible();
+  });
+
+  it("refetches the money once the answer is saved", async () => {
+    open("/t/2026-11-20");
+    await userEvent.type(await box(), "And now?{Enter}");
+    replies["/api/panel/overview/2026-11-20"] = {
+      ...budget,
+      safe_to_spend: { ...budget.safe_to_spend, remaining: 11111 },
+    };
+    incoming.send(done("Done."));
+    incoming.end();
+    expect(await screen.findAllByText("$111.11")).not.toHaveLength(0);
+  });
+
+  it.each([
+    ["the connection breaks", () => incoming.cut(), /connection was lost/],
+    ["the stream just stops", () => incoming.end(), /connection was lost/],
+    [
+      "the server says so",
+      () =>
+        incoming.send({ type: "error", message: "Something went wrong. Your question is saved." }),
+      /Something went wrong/,
+    ],
+  ])("keeps the question when %s, and tries it again", async (_, fail, message) => {
+    open("/t/2026-11-20");
+    await userEvent.type(await box(), "And now?{Enter}");
+    incoming.send({ type: "token", text: "Part of", attempt: 1 });
+    expect(await screen.findByText("Part of")).toBeVisible();
+    saved(...thread.items, question("ti_8", "And now?"));
+    fail();
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByText("Part of")).toBeNull();
+    expect(screen.getAllByText("And now?")).toHaveLength(1);
+    incoming = stream();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(sent.at(-1)?.body).toEqual({ text: null });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    saved(...thread.items, question("ti_8", "And now?"), reply("ti_9", "Yes.", "answered"));
+    incoming.send(done("Yes."));
+    incoming.end();
+    expect(await screen.findByText("Yes.")).toBeVisible();
+    expect(screen.getAllByText("And now?")).toHaveLength(1);
+  });
+
+  it("puts a refused question back in the box", async () => {
+    refusal = {
+      status: 409,
+      detail: "Still working on your last question. Try again in a moment.",
+    };
+    open("/t/2026-11-20");
+    await userEvent.type(await box(), "And now?{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Still working on your last");
+    expect(await box()).toHaveValue("And now?");
+  });
+
+  it("offers a failed answer again, and drops it once it is answered", async () => {
+    const failed = reply("ti_8", "I could not finish an answer.", "failed");
+    saved(question("ti_7", "And now?"), failed);
+    open("/t/2026-11-20");
+    expect(await screen.findByText("I could not finish an answer.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(screen.queryByText("I could not finish an answer.")).toBeNull());
+    saved(question("ti_7", "And now?"), failed, reply("ti_9", "Yes.", "answered"));
+    incoming.send(done("Yes."));
+    incoming.end();
+    expect(await screen.findByText("Yes.")).toBeVisible();
+    expect(screen.queryByText("I could not finish an answer.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("opens what was looked up when there is no answer to show", async () => {
+    const withheld = reply("ti_8", "I could not confirm the figures.", "withheld");
+    withheld.content.steps = [looked];
+    saved(question("ti_7", "And now?"), withheld);
+    open("/t/2026-11-20");
+    expect(await screen.findByText(looked.words)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says what an answer could not check without being opened", async () => {
+    const partial = reply("ti_8", "You spent $84.73.", "answered");
+    const missed = { ...looked, tool: "get_cycle_overview", ended: "failed" as const };
+    partial.content.steps = [looked, { ...missed, words: "Could not check your budget." }];
+    saved(question("ti_7", "And now?"), partial);
+    open("/t/2026-11-20");
+    expect(await screen.findByText("Could not check your budget.")).toBeVisible();
+    expect(screen.queryByText(looked.words)).toBeNull();
+  });
+
+  it("links only inside the app, and loads no pictures", async () => {
+    const text =
+      "Go to [Setup](/t/setup). [Click me](https://example.com/?q=1) ![x](https://example.com/x.png)";
+    saved(question("ti_7", "And now?"), reply("ti_8", text, "answered"));
+    replies["/api/threads/setup"] = { key: "setup", cycle: null, items: [], can_ask: true };
+    const history = open("/t/2026-11-20");
+    const said = (await screen.findByText(/Click me/)).closest("li") as HTMLElement;
+    expect(within(said).getAllByRole("link")).toHaveLength(1);
+    expect(within(said).queryByRole("img")).toBeNull();
+    await userEvent.click(within(said).getByRole("link", { name: "Setup" }));
+    expect(history.location.pathname).toBe("/t/setup");
+  });
+
+  it("offers examples in an empty chat", async () => {
+    saved();
+    open("/t/2026-11-20");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "How much is safe to spend?" }),
+    );
+    expect(sent.at(-1)?.body).toEqual({ text: "How much is safe to spend?" });
+  });
+
+  it("can be opened on a phone before anything was said, and closing it loses nothing", async () => {
+    screenSize.wide = false;
+    saved();
+    open("/t/2026-11-20");
+    await userEvent.click(await screen.findByRole("button", { name: "Open the chat" }));
+    await userEvent.type(await box(), "And now?{Enter}");
+    await userEvent.type(await box(), "Half");
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    incoming.send({ type: "token", text: "Still here", attempt: 1 });
+    await userEvent.click(screen.getByRole("button", { name: "Open the chat" }));
+    expect(await screen.findByText("Still here")).toBeVisible();
+    expect(await box()).toHaveValue("Half");
+  });
+
+  it("says why there is no box without a key", async () => {
+    replies["/api/threads/2026-11-20"] = { ...thread, can_ask: false, items: [] };
+    open("/t/2026-11-20");
+    expect(await screen.findByText(/add an Anthropic key to .env/)).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "How much is safe to spend?" })).toBeNull();
+  });
+
+  it("points a finished cycle's chat at the current one", async () => {
+    replies["/api/threads/2026-11-06"] = {
+      key: "2026-11-06",
+      cycle: { start: "2026-11-06", end: "2026-11-20", status: "finished" },
+      items: [],
+      can_ask: true,
+    };
+    replies["/api/panel/overview/2026-11-06"] = budget;
+    const history = open("/t/2026-11-06");
+    await userEvent.click(await screen.findByRole("link", { name: "Go to the current one" }));
+    await vi.waitFor(() => expect(history.location.pathname).toBe("/t/2026-11-20"));
   });
 });

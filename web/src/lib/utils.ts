@@ -14,6 +14,11 @@ export function useWide(): boolean {
   return useMedia(WIDE);
 }
 
+/** Whether a finger is the main way to point, so typing is on the screen's own keyboard. */
+export function useTouch(): boolean {
+  return useMedia("(pointer: coarse)");
+}
+
 function useMedia(media: string): boolean {
   return useSyncExternalStore(
     (changed) => {

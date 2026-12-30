@@ -1,16 +1,23 @@
 import { useEffect } from "react";
+import type { Live } from "@/api/ask";
 import type { ThreadItem } from "@/api/client";
 import { fullDate, period, addDays } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { Answer, Words } from "./answer";
 import { gapText } from "./period-header";
 
-/** Everything the thread has shown. A link can name one item, which is scrolled to and marked. */
+/**
+ * Everything the thread has shown, then the answer on its way. A link can name one item, which is
+ * scrolled to and marked.
+ */
 export function ThreadItems({
   items,
   linked,
+  live,
 }: {
   items: readonly ThreadItem[];
   linked: string | undefined;
+  live: Live | null;
 }) {
   useEffect(() => {
     if (linked) document.getElementById(linked)?.scrollIntoView({ block: "center" });
@@ -30,20 +37,40 @@ export function ThreadItems({
           <Content item={item} />
         </li>
       ))}
+      {live && live.question !== null && (
+        <li>
+          <Question>{live.question}</Question>
+        </li>
+      )}
+      {live && (
+        <li className="space-y-3">
+          {live.text && <Words>{live.text}</Words>}
+          {/* Read out by the chat's own status line. */}
+          {live.status && (
+            <p aria-hidden className="animate-pulse text-soft">
+              {live.status}…
+            </p>
+          )}
+        </li>
+      )}
     </ol>
+  );
+}
+
+function Question({ children }: { children: string }) {
+  return (
+    <p className="ml-auto w-fit max-w-[85%] rounded-xs bg-bubble px-4 py-2.5 wrap-anywhere whitespace-pre-wrap">
+      {children}
+    </p>
   );
 }
 
 function Content({ item: { content, as_of } }: { item: ThreadItem }) {
   switch (content.kind) {
     case "question":
-      return (
-        <p className="ml-auto w-fit max-w-[85%] rounded-xs bg-bubble px-4 py-2.5 wrap-anywhere whitespace-pre-wrap">
-          {content.text}
-        </p>
-      );
+      return <Question>{content.text}</Question>;
     case "answer":
-      return <p className="max-w-[65ch] wrap-anywhere whitespace-pre-wrap">{content.text}</p>;
+      return <Answer content={content} />;
     case "import":
       return (
         <section className="rounded-xs border border-edge bg-card p-4 text-sm">

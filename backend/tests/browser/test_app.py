@@ -14,8 +14,10 @@ from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from budgie import accounts, api, config, threads
+from budgie import accounts, api, config, db, threads
+from budgie.agents import Chat
 from budgie.synth import demo
+from budgie.testing import Reply, ScriptedChat
 
 TODAY = date(2026, 11, 25)
 
@@ -39,13 +41,22 @@ def linked_item(engine: Engine) -> str:
 
 
 @pytest.fixture(scope="module")
-def address(engine: Engine, linked_item: str) -> Iterator[str]:
+def model() -> ScriptedChat:
+    """Stands in for Claude. A test adds the replies it needs."""
+    return ScriptedChat(script=[])
+
+
+@pytest.fixture(scope="module")
+def address(
+    engine: Engine, database_url: str, linked_item: str, model: ScriptedChat
+) -> Iterator[str]:
     if not (api.WEB_DIST / "index.html").is_file():
         pytest.fail("Build the web app first: `make web`, or run `make test-browser`.")
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
-    app = api.create_app(engine, lambda: TODAY)
+    memory = db.checkpoints(database_url)
+    app = api.create_app(engine, lambda: TODAY, chat=Chat(engine, memory, model))
     server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
     thread = threading.Thread(target=server.run)
     thread.start()
@@ -55,6 +66,7 @@ def address(engine: Engine, linked_item: str) -> Iterator[str]:
     yield f"http://localhost:{port}"
     server.should_exit = True
     thread.join()
+    db.close(memory)
 
 
 @pytest.fixture(scope="module")
@@ -260,7 +272,7 @@ def test_a_phone_puts_the_money_first_and_the_chat_over_it(phone: Page, address:
     phone.evaluate("window.scrollTo(0, 100)")
     phone.get_by_role("button", name="Open the chat").tap()
     chat = phone.get_by_role("dialog", name="Chat")
-    expect(chat.get_by_text("Question 0?")).to_be_in_viewport()
+    expect(chat.get_by_text("Question 39?")).to_be_in_viewport()
     chat.get_by_role("button", name="Close").tap()
     expect(chat).to_have_count(0)
     assert phone.evaluate("window.scrollY") == 100
@@ -270,3 +282,46 @@ def test_a_phone_puts_the_money_first_and_the_chat_over_it(phone: Page, address:
     phone.get_by_role("link", name="Transactions").tap()
     expect(phone.get_by_role("heading", name="Transactions")).to_be_in_viewport()
     assert phone.evaluate("document.documentElement.scrollWidth") == 390
+
+
+def test_an_answer_streams_in_and_is_still_there_after_a_refresh(
+    wide: Page, address: str, model: ScriptedChat
+) -> None:
+    model.script += [
+        Reply(calls=(("get_safe_to_spend", {}),)),
+        Reply(text="You can spend **$426.33** from today until payday on 4 December."),
+    ]
+    wide.goto(f"{address}/t/current")
+    chat = wide.get_by_role("complementary", name="Chat")
+    chat.get_by_role("button", name="How much is safe to spend?").click()
+    for _ in range(2):
+        expect(chat.get_by_text("How much is safe to spend?")).to_have_count(1)
+        expect(chat.get_by_text("You can spend $426.33 from today")).to_be_in_viewport()
+        chat.get_by_role("button", name="How I worked this out").click()
+        expect(chat.get_by_text("What is safe to spend, today: $426.33")).to_be_visible()
+        wide.reload()
+    model.assert_done()
+
+
+def test_a_question_can_be_asked_and_tried_again_on_a_phone(
+    phone: Page, address: str, model: ScriptedChat
+) -> None:
+    model.script += [
+        Reply(stop="refusal"),
+        Reply(calls=(("get_spending", {"category": "Groceries"}),)),
+        Reply(text="I could not look that up."),
+    ]
+    phone.goto(f"{address}/t/2026-11-06")
+    phone.get_by_role("button", name="Open the chat").tap()
+    chat = phone.get_by_role("dialog", name="Chat")
+    chat.get_by_role("textbox", name="Ask about your money").fill("What about groceries?")
+    chat.get_by_role("button", name="Send").tap()
+    again = chat.get_by_role("button", name="Try again")
+    expect(again).to_be_in_viewport()
+    expect(chat.get_by_text("Claude would not answer that one.")).to_be_visible()
+    again.tap()
+    expect(chat.get_by_text("I could not look that up.")).to_be_in_viewport()
+    expect(chat.get_by_text("Claude would not answer that one.")).to_have_count(0)
+    expect(chat.get_by_text("What about groceries?")).to_have_count(1)
+    assert phone.evaluate("document.documentElement.scrollWidth") == 390
+    model.assert_done()

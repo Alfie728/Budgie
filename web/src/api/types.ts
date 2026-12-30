@@ -41,6 +41,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/threads/{key}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Message
+         * @description Ask a question and stream its answer. The question is saved first, the answer last.
+         */
+        post: operations["send_message_api_threads__key__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/panel/overview/{cycle}": {
         parameters: {
             query?: never;
@@ -141,6 +161,26 @@ export interface components {
             usage?: components["schemas"]["Usage"] | null;
         };
         /**
+         * Approval
+         * @description A pause that waits for the user. Nothing sends one until Milestone 4.
+         */
+        Approval: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "approval";
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tool_approval" | "confirm_table" | "choose_one" | "question" | "confirm_card";
+            /** Text */
+            text: string;
+        };
+        /**
          * BudgetOverview
          * @description A cycle with a confirmed budget.
          *
@@ -238,6 +278,20 @@ export interface components {
             /** Gaps */
             gaps: components["schemas"]["Gap"][];
         };
+        /**
+         * CardShown
+         * @description A card, already saved to the thread under this id.
+         */
+        CardShown: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "card";
+            /** Id */
+            id: string;
+            card: components["schemas"]["ImportCard"];
+        };
         /** CategoryChange */
         CategoryChange: {
             /** Category */
@@ -288,6 +342,49 @@ export interface components {
             status: "current" | "finished";
             /** Key */
             key: string;
+        };
+        /**
+         * Done
+         * @description The finished answer, as saved to the thread.
+         */
+        Done: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "done";
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "answered" | "withheld" | "stopped" | "refused" | "failed";
+            /**
+             * Steps
+             * @default []
+             */
+            steps: components["schemas"]["Step"][];
+            /**
+             * Specialists
+             * @default []
+             */
+            specialists: string[];
+        };
+        /**
+         * Error
+         * @description The stream broke. The question is kept, so it can be sent again.
+         */
+        Error: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "error";
+            /** Message */
+            message: string;
         };
         /**
          * Gap
@@ -344,6 +441,14 @@ export interface components {
             gaps: components["schemas"]["Gap"][];
         };
         JsonValue: unknown;
+        /**
+         * Message
+         * @description A question, or nothing to try the last one again.
+         */
+        Message: {
+            /** Text */
+            text?: string | null;
+        };
         /**
          * NoDataOverview
          * @description Budgie's data stops before this period starts, so there is nothing to total.
@@ -539,6 +644,19 @@ export interface components {
             spent: number;
         };
         /**
+         * Status
+         * @description A progress line, such as "Checking your spending".
+         */
+        Status: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "status";
+            /** Text */
+            text: string;
+        };
+        /**
          * Step
          * @description One lookup in a turn: the tool, its inputs, its result and how it ended (decision 153).
          */
@@ -556,6 +674,11 @@ export interface components {
              * @enum {string}
              */
             ended: "ok" | "repeat" | "failed" | "limit";
+            /**
+             * Words
+             * @default
+             */
+            words: string;
         };
         /**
          * ThreadItem
@@ -579,6 +702,23 @@ export interface components {
             cycle: components["schemas"]["Period"] | null;
             /** Items */
             items: components["schemas"]["ThreadItem"][];
+            /** Can Ask */
+            can_ask: boolean;
+        };
+        /**
+         * Token
+         * @description A piece of the answer. A second attempt replaces the first.
+         */
+        Token: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "token";
+            /** Text */
+            text: string;
+            /** Attempt */
+            attempt: number;
         };
         /**
          * TransactionRow
@@ -674,111 +814,6 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
-        /**
-         * Approval
-         * @description A pause that waits for the user. Nothing sends one until Milestone 4.
-         */
-        Approval: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "approval";
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "tool_approval" | "confirm_table" | "choose_one" | "question" | "confirm_card";
-            /** Text */
-            text: string;
-        };
-        /**
-         * CardShown
-         * @description A card, already saved to the thread under this id.
-         */
-        CardShown: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "card";
-            /** Id */
-            id: string;
-            card: components["schemas"]["ImportCard"];
-        };
-        /**
-         * Done
-         * @description The finished answer, as saved to the thread.
-         */
-        Done: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "done";
-            /** Id */
-            id: string;
-            /** Text */
-            text: string;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "answered" | "withheld" | "stopped" | "refused" | "failed";
-            /**
-             * Steps
-             * @default []
-             */
-            steps: components["schemas"]["Step"][];
-            /**
-             * Specialists
-             * @default []
-             */
-            specialists: string[];
-        };
-        /**
-         * Error
-         * @description The stream broke. The question is kept, so it can be sent again.
-         */
-        Error: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "error";
-            /** Message */
-            message: string;
-        };
-        /**
-         * Status
-         * @description A progress line, such as "Checking your spending".
-         */
-        Status: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "status";
-            /** Text */
-            text: string;
-        };
-        /**
-         * Token
-         * @description A piece of the answer. A second attempt replaces the first.
-         */
-        Token: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "token";
-            /** Text */
-            text: string;
-            /** Attempt */
-            attempt: number;
-        };
         StreamEvent: components["schemas"]["Status"] | components["schemas"]["Token"] | components["schemas"]["CardShown"] | components["schemas"]["Approval"] | components["schemas"]["Done"] | components["schemas"]["Error"];
     };
     responses: never;
@@ -827,6 +862,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_message_api_threads__key__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Message"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */
