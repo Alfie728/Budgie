@@ -6,7 +6,6 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
-from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
@@ -158,13 +157,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.reports:
             raise config.ConfigError("Only compare accepts report files.")
-        # The application reads identity checks from the process environment.
-        identity = {
-            "BUDGIE_OWNER_NAME": "Robin Example",
-            "BUDGIE_OWNER_ADDRESS": "12 Sample Parade",
-        }
-        with patch.dict("os.environ", identity):
-            return _execute(args.command, args.upload, args.call_size)
+        return _execute(args.command, args.upload, args.call_size)
     except config.ConfigError as error:
         print(error, file=sys.stderr)
         return 2

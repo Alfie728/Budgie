@@ -196,11 +196,11 @@ def test_one_question_at_a_time_and_a_closed_connection_frees_the_thread(
         go.set()
         asked = len(browser.get(address).json()["items"])
         assert asked == 1
-        for _ in range(100):
-            again = browser.post(f"{address}/messages", json={"text": None})
-            if again.status_code == 200:
-                break
+        until = time.monotonic() + 5
+        again = browser.post(f"{address}/messages", json={"text": None})
+        while again.status_code == 409 and time.monotonic() < until:
             time.sleep(0.05)
+            again = browser.post(f"{address}/messages", json={"text": None})
         assert '"outcome":"answered"' in again.text.replace(" ", "")
         kinds = [i["content"]["kind"] for i in browser.get(address).json()["items"]]
         assert kinds == ["question", "answer"]

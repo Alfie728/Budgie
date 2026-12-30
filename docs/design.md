@@ -1221,7 +1221,7 @@ A correction normally rewrites the merchant's past rows and becomes its future d
 
 **One call per batch (decisions 31, 32, 53, 90, 109 and 110).** Build a stable list of unseen keys. Send up to 25 at a time, ordered by key, with a short batch-local id, merchant name and optional location, or payee, direction and memo. Include category definitions and the current type list. Treat every description as data. No amounts, balances, dates, database ids, raw rows or statement text are needed for this job.
 
-Before tracing or sending anything, remove recognised bank references and check for account numbers, BSBs and the owner's own name and address. Keep ambiguous or unsafe input local for review. If the installation cannot check an identity-bearing field safely, withhold the case. Only the checked payload crosses the tracing boundary. Test the same boundary on the actual request and the trace. Decision 31 permits a payee name and memo. It does not permit identifiers embedded in them. (From Milestone 3, decision 155 allows names and addresses and masks account, BSB and card numbers.) Never log a row, file name, prompt, reply or validation input (decision 95).
+Before tracing or sending anything, remove recognised bank references and mask account, BSB and card numbers (decisions 155 and 170). Names and addresses may be sent. Only the masked payload crosses the tracing boundary. Test the same boundary on the actual request and the trace. Never log a row, file name, prompt, reply or validation input (decision 95).
 
 | Answer field | Check |
 |---|---|
@@ -1414,7 +1414,7 @@ Arrows on the Overview step back through earlier cycles. Cycles before the first
 
 **A finished cycle shows its budget table and savings, how far its day-to-day spending ended under or over budget, and no safe-to-spend.** With missing rows or missing last days it gives no result. A cycle that starts after the as-of date says there is no data yet, never $0 (decision 163).
 
-**One chat card** is built now, the result of a CommBank upload. An Up update posts no card. An empty chat offers a few example questions.
+**One chat card** is built now, the result of a CommBank upload. An Up update posts no card. An empty chat offers a few example questions. Without an Anthropic key the chat says so and has no box.
 
 #### The setup page (decisions 143 and 160)
 
@@ -1504,7 +1504,7 @@ Only Claude can judge whether it has *enough*. Code cannot, so the `questions` d
 - **Allowed:** an amount in a result from this question's lookups, or one you typed in this message. Amounts are compared in cents, so "$180" and "$180.00" match.
 - **Not allowed:** an amount from an earlier answer. It may be out of date, so it has to be looked up again.
 - **On a wrong amount,** the text clears and Claude tries once more. If that is wrong too, the answer is withheld.
-- **What it cannot catch:** a real figure used for the wrong thing, such as the grocery total given as eating out. The questions dataset looks for that.
+- **What it cannot catch:** a real figure used for the wrong thing, such as the grocery total given as eating out, or an amount written in words. The questions dataset looks for the first.
 
 **The eight tools (decision 151).** All are read-only.
 
@@ -1580,7 +1580,7 @@ for event in chat.ask(account, thread, text, today):
 
 | Run | Size | Estimate |
 |---|---|---|
-| Does Claude accept the cleaned-up history? The first step of ticket 2. | One two-question conversation | A few cents |
+| Does Claude accept the cleaned-up history? The first step of ticket 2. | Done: 13 calls | Under 5 cents |
 | Choosing the effort | 120 answers and 120 judge calls | About $8.50 |
 | Each later run of the dataset | 60 answers and 60 judge calls | About $4.25 |
 
@@ -1596,7 +1596,7 @@ On throwaway databases with a scripted model. No paid call was made and no real 
 | The clean-up between questions | Kept lookups, dropped thinking and blocked answers |
 | Reading the overview, recurring items and plan with read-only access | Worked, and a write was refused. The review list needs normal access, because showing it records the week shown. |
 
-**Not tested:** whether the real API accepts the cleaned-up history, how well real Claude follows these rules, and anything against a live Up account.
+**Not tested then:** whether the real API accepts the cleaned-up history, how well real Claude follows these rules, and anything against a live Up account. The first is now settled, under [Open questions](#open-questions).
 
 ### Facts checked on 2026-12-12
 
@@ -1860,6 +1860,10 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 164. **The money sits in the centre, with the threads on its left and the chat on its right. Either side can be hidden.** This changes decisions 18 and 48, which had the chat in the centre. A menu over the money has Overview and Transactions. One button for each side is fixed to the edge between it and the money, so it moves with the column. The threads choose the cycle, and buttons at the foot of the page lead to cycles from before the first budget (decision 144). The edges between the columns can be dragged. On a phone the money comes first, the chat slides up over it, and the dates open the list of threads. Choosing a cycle moves the money and the chat together. *Alternatives:* the chat in the centre and the panel on the right, as before; no threads column, with only the dates to choose a cycle; both buttons in one bar across the top, away from the columns they hide; the dates and their arrows in the menu too, which repeated the threads beside them; let the arrows move the money alone. *Why:* the owner's choice, first from mockups and then from the built page. The question asked most is what is safe to spend, and it was in the narrowest column. One set of dates for the page leaves no doubt which cycle a figure belongs to. Hiding a side gives its room to the money.
 165. **A highlight behind safe-to-spend means it needs attention, never that all is well.** Yellow means be careful: the cash check falls short, nothing is left, or less than half of what an even pace would leave. Coral means below zero. Words always say the same thing, because colour alone is not enough. The figure comes from the budget, so when the cash check falls short it is named "Left in your day-to-day budget" in place of "Safe to spend", with a line saying it may not all be safe to spend. *Alternatives:* a highlight on every figure, as before; a highlight only below zero; a fixed dollar limit. *Why:* the owner's choice. A mark that is always there says nothing. A pace fits any pay cycle and any income, where a dollar limit would need setting up. Half is a starting value.
 166. **Menus, dialogs and controls come from UI SDK (`@ui-sdk/react`), styled with Tailwind.** It replaces `radix-ui`. It handles keyboard use, focus and screen reader names, and brings no look of its own. Its agent bridge is not turned on, because that would let AI tools in the browser read the figures on screen. *Alternatives:* stay on Radix; copy styled shadcn/ui components. *Why:* the owner's choice. It is in beta, so the version is pinned exactly, and the app downloads about 50 KB more, 195 KB in place of 145, plus 14 KB for the phone sheet when it is first needed.
+167. **An answer shows what it could not check without being opened, and its links stay inside the app.** Each step is saved with one line of plain words, written by code when the lookup ends. A failed or skipped lookup that no later one made up for appears under the answer. "How I worked this out" starts open when an answer was withheld or stopped. Answers show no pictures, and only links to Budgie's own threads work. *Alternatives:* write the lines in the web app from each tool's result; rely on Claude to mention a failure; allow any link. *Why:* one place knows what each tool returns. Claude can forget to mention a failure, and code cannot. Shop names and memos are other people's text, and a picture's address could carry figures to another site without a click.
+168. **A question is saved before its answer, and an answer only when it is whole.** Closing the browser stops the answer. Sending a message with no text tries the thread's last question again, if it has no answer or a failed or refused one. The failed try is then hidden, and it is dropped from what Claude remembers. *Alternatives:* finish the answer after the browser has gone; save a part-written answer. *Why:* the question is never lost, nothing unchecked is saved, and no one pays for an answer nobody is waiting for.
+169. **The tenth lookup's result tells Claude it was the last.** This fills in decision 153. Lookups past ten that were asked for in the same breath are not run and are saved as `limit`. Any later request ends the turn, and its lookups are saved the same way. *Alternatives:* refuse the eleventh and let Claude carry on. *Why:* Claude gets one clear chance to answer, and the steps show what was left out.
+170. **Six digits or more in a row are hidden, however they are spaced, unless they are a dollar amount or a date.** This fills in decision 155. Shorter numbers are hidden when they follow a word such as "account" or "card", or a card's crosses, as in "xx1234". The question is masked before it is saved. A merchant type that Claude proposes with such a number in it is refused. *Alternatives:* match only the exact shapes of a BSB, an account and a card. *Why:* banks and people space these numbers in many ways. The cost is that a long receipt or phone number is hidden too, so asking about one finds nothing.
 
 ## Open questions
 
@@ -1889,7 +1893,6 @@ Every architecture item is decided (decisions 31 to 71), and Milestones 1 to 3 a
 | Is a refusal raised as `ModelRefusalError` by the real API? Native structured output and effort work live on Haiku 5.5 and Sonnet 5.5, checked in ticket #14. No refusal has been seen live. | When one is first seen | The scripted refusal test stands. Compare the same request through Anthropic’s own library before changing adapters. |
 | How does LangSmith show three trials, and a score left out for a case, when results are computed first and attached afterwards (decision 136)? Still open: ticket #14 uploaded no experiment. | The first approved upload of invented data | One experiment per trial |
 | Do experiment rows on the free plan expire with their traces? | The first approved upload | The local per-case results file and the baseline file in the repo are the record |
-| Does the real API accept a history with its thinking and blocked answers removed (decision 154)? It worked with a scripted model. | Milestone 3, the first step of ticket 2 | Keep only questions and answers from earlier messages |
 | Does tracing work for the Sonnet chat job, and does the trace hold only masked text? The chat job has never been traced. | Milestone 3, ticket 2, its first real use | Tracing stays off for chat until it does |
 | Does an Up purchase's amount include its round-up, or is the round-up a row of its own? The API description does not say. | Milestone 3, ticket 3, on the owner's own data | Follow what the account balance shows |
 
@@ -1899,6 +1902,12 @@ Every architecture item is decided (decisions 31 to 71), and Milestones 1 to 3 a
 |---|---|
 | Does the size of a tagging call change accuracy (decision 131)? | Not for the worse: 92.2% at 10 cases a call and 94.2% at 25. The application uses 25. |
 | Do the model's confidence numbers spread out (decision 134)? | Partly. They run from 0.05 to 0.98 and bunch on round numbers. |
+
+**Answered in ticket #29, with invented figures**
+
+| Question | Answer |
+|---|---|
+| Does the real API accept a history with its thinking and blocked answers removed (decision 154)? | Yes. Sonnet 5.6 accepted all three requests made that way, in 13 calls for under 5 cents. Decision 154 stands and the fallback is not needed. A comparison request, with the thinking kept in a changed history, was not sent, so whether that would fail is still unknown. |
 
 ### Values to tune
 
