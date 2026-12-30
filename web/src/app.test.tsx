@@ -774,7 +774,7 @@ describe("asking a question", () => {
     expect(sent).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("data-disabled");
     incoming.send({ type: "token", text: "You spent ", attempt: 1 });
-    incoming.send({ type: "token", text: "**$84.73**", attempt: 1 });
+    incoming.send({ type: "token", text: "**$84.73** ", attempt: 1 });
     expect(await screen.findByText("$84.73")).toBeVisible();
     const whole = reply("ti_9", "You spent **$84.73**.", "answered");
     whole.content.steps = [looked];
@@ -791,12 +791,12 @@ describe("asking a question", () => {
   it("replaces the first try with the second", async () => {
     open("/t/2026-11-20");
     await userEvent.type(await box(), "And now?{Enter}");
-    incoming.send({ type: "token", text: "First try", attempt: 1 });
+    incoming.send({ type: "token", text: "First try ", attempt: 1 });
     expect(await screen.findByText("First try")).toBeVisible();
     incoming.send({ type: "token", text: "", attempt: 2 });
     incoming.send({ type: "status", text: "Checking the figures again" });
     await vi.waitFor(() => expect(screen.queryByText("First try")).toBeNull());
-    incoming.send({ type: "token", text: "Second try", attempt: 2 });
+    incoming.send({ type: "token", text: "Second try ", attempt: 2 });
     expect(await screen.findByText("Second try")).toBeVisible();
   });
 
@@ -824,7 +824,7 @@ describe("asking a question", () => {
   ])("keeps the question when %s, and tries it again", async (_, fail, message) => {
     open("/t/2026-11-20");
     await userEvent.type(await box(), "And now?{Enter}");
-    incoming.send({ type: "token", text: "Part of", attempt: 1 });
+    incoming.send({ type: "token", text: "Part of ", attempt: 1 });
     expect(await screen.findByText("Part of")).toBeVisible();
     saved(...thread.items, question("ti_8", "And now?"));
     fail();
@@ -926,7 +926,7 @@ describe("asking a question", () => {
     await userEvent.type(await box(), "Half");
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    incoming.send({ type: "token", text: "Still here", attempt: 1 });
+    incoming.send({ type: "token", text: "Still here ", attempt: 1 });
     await userEvent.click(screen.getByRole("button", { name: "Open the chat" }));
     expect(await screen.findByText("Still here")).toBeVisible();
     expect(await box()).toHaveValue("Half");
