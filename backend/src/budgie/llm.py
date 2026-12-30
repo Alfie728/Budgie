@@ -1,4 +1,4 @@
-"""The tagging model seam. Only checked fields and batch-local ids cross it."""
+"""The models, one job each. The tagger's own seam lets only checked fields and batch ids cross."""
 
 import hashlib
 import json
@@ -15,6 +15,7 @@ from budgie.model import Model
 from budgie.privacy import mask
 
 if TYPE_CHECKING:
+    from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import BaseMessage
 
 
@@ -124,7 +125,8 @@ class Job(Model):
 
 
 TAGGING = Job(model="claude-haiku-5-5")
-CHAT = Job(model="claude-sonnet-5-6")
+# Low until the 20 questions have been run at both efforts (decision 156).
+CHAT = Job(model="claude-sonnet-5-6", timeout=60.0, retries=1)
 # Evals only. Medium is the model's default effort, set here so a change shows in the version.
 JUDGE = Job(model="claude-opus-5-5", effort="medium", timeout=120.0)
 JEV = "jev-1.16.0"  # TypeSafe's model. Synthetic data only (decision 134).
@@ -257,6 +259,22 @@ def ask[T: Model](key: SecretStr, job: Job, system: str, content: str, schema: t
         if failure := stop_failure(raw.response_metadata.get("stop_reason")):
             raise BatchFailure(failure)
         return schema.model_validate_json(_answer_text(raw.content))
+
+
+def chat(key: SecretStr, job: Job = CHAT) -> "BaseChatModel":
+    """The model behind the chat. Its private thinking is never sent back as text."""
+    from langchain_anthropic import ChatAnthropic
+
+    return ChatAnthropic(
+        model_name=job.model,
+        api_key=key,
+        stop=None,
+        timeout=job.timeout,
+        max_tokens_to_sample=job.max_tokens,
+        max_retries=job.retries,
+        effort=job.effort,
+        thinking={"type": "adaptive", "display": "omitted"},
+    )
 
 
 class Live:

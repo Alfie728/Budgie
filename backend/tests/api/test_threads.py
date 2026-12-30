@@ -29,7 +29,7 @@ def budget(session: Session, account_id: int, upload: Any) -> None:
 def test_without_a_budget_there_is_only_setup(client: Any) -> None:
     app = client(MONDAY)
     assert app.get("/api/threads").json() == {"as_of": None, "cycles": []}
-    setup: dict[str, Any] = {"key": "setup", "cycle": None, "items": []}
+    setup: dict[str, Any] = {"key": "setup", "cycle": None, "items": [], "can_ask": False}
     assert app.get("/api/threads/setup").json() == setup
     assert app.get("/api/threads/current").json() == setup
 
