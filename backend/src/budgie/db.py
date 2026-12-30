@@ -74,7 +74,7 @@ def checkpoints(url: str) -> PostgresSaver:
             min_size=0,
             max_size=4,
             connection_class=PgConnection[DictRow],
-            check=_answers,
+            check=_check_alive,
             open=True,
         )
     )
@@ -89,7 +89,7 @@ _CHAT_CONNECTION: dict[str, Any] = {
 }
 
 
-def _answers(connection: PgConnection[DictRow]) -> None:
+def _check_alive(connection: PgConnection[DictRow]) -> None:
     """Raise if the connection has gone, so that the pool replaces it."""
     connection.execute("")
 

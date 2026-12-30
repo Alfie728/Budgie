@@ -45,7 +45,7 @@ make types  # regenerate web/src/api/types.ts after changing the API
 Put an `ANTHROPIC_API_KEY` in `.env` and start the app again. The chat then takes questions such as "How much is safe to spend?" or "What did I spend on eating out?". Each question takes a few paid calls to Claude Sonnet 5.6.
 
 - **Claude picks the lookups and code runs them.** There are four so far: the budget table, spending, transactions and safe to spend. They can only read. Postgres itself refuses a write.
-- **Every dollar amount is checked before you see it.** It must come from a lookup made for that question, or from your own message. After two answers with a wrong amount, you see what was looked up in place of an answer. An amount written in words, such as "eighty dollars", is not caught, and neither is a real figure used for the wrong thing.
+- **Every dollar amount is checked before you see it.** It must come from a lookup made for that question, or from your own message. After two answers with a wrong amount, you see what was looked up in place of an answer. It cannot catch an amount written in words, such as "eighty dollars", or a real figure used for the wrong thing.
 - **"How I worked this out"** under each answer lists the lookups.
 - **A question is saved before its answer.** If Claude cannot be reached, or the connection drops, use "Try again".
 
@@ -57,8 +57,12 @@ Nothing, until you add a key.
 
 | Goes to | When | What it receives |
 |---|---|---|
-| Anthropic | You ask a question, or run `make categorise LIVE=1` | Your question and what the lookups found: merchants, suburbs, amounts, dates, balances, payee names and transfer memos. Categorising sends no amounts or dates. |
-| LangSmith | The same, when `LANGSMITH_API_KEY` is set | The same content, as a trace, in the project `budgie-synthetic` or `budgie-real`. Leave the key blank to keep traces off. |
+| Anthropic | You ask a question, run `make categorise LIVE=1`, or run the private check | Your question and what the lookups found: merchants, suburbs, amounts, dates, balances, payee names and transfer memos. Categorising and the private check send no amounts or dates. |
+| LangSmith | You run `make categorise LIVE=1` | The same content, as a trace, in the project `budgie-synthetic` or `budgie-real`. Chat is not traced yet. |
+| Up | You run the private check's `fetch` | Requests to read your accounts and transactions, with your access token |
+
+The paid evals send invented rows only, to Anthropic, LangSmith and TypeSafe.
+
 
 - **Account, BSB and card numbers are never sent.** Code replaces them with "[number hidden]" first. Any other number of six digits or more is hidden too, unless it is a dollar amount or a date. A number written out in words is not caught.
 - **Names and addresses are sent** when they are in a transaction or in what you type (decision 155).
@@ -235,7 +239,7 @@ Run `make migrate` to upgrade an existing synthetic database. After an import or
 
 Budgie queues an answer for review when its confidence falls below `BUDGIE_REVIEW_CUTOFF` (decision 134). The cutoff is 0.5, chosen on the development trials and frozen for the first baseline. At that setting, a score of 0.49 goes to review and 0.5 clears the cutoff. Both spending categories count in totals. After changing the cutoff, run `make categorise` to recheck saved scores locally. Migration `0005_confidence` maps low, medium and high to 0, 0.5 and 1 to preserve the original review split.
 
-Only `make categorise LIVE=1` enables provider calls and tracing. Set `ANTHROPIC_API_KEY` and `LANGSMITH_API_KEY` for that command. Account, BSB and card numbers are hidden first (see [What leaves your machine](#what-leaves-your-machine)).
+Only `make categorise LIVE=1` sends anything for tagging. Set `ANTHROPIC_API_KEY` and `LANGSMITH_API_KEY` for that command. Account, BSB and card numbers are hidden first (see [What leaves your machine](#what-leaves-your-machine)).
 
 Live tagging sends merchant names and optional locations, or payees, transfer directions and memos. The trace project is `budgie-synthetic` or `budgie-real` according to the profile. A failed batch stops the command with a nonzero exit status. Rerun to resume from unresolved cases. A live synthetic batch verified structured answers and tracing. Refusal and truncation have only been tested offline.
 

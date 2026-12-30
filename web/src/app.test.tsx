@@ -880,11 +880,18 @@ describe("asking a question", () => {
 
   it("says what an answer could not check without being opened", async () => {
     const partial = reply("ti_8", "You spent $84.73.", "answered");
-    const missed = { ...looked, tool: "get_cycle_overview", ended: "failed" as const };
-    partial.content.steps = [looked, { ...missed, words: "Could not check your budget." }];
+    const missed = { ...looked, inputs: { category: "Pets" }, ended: "failed" as const };
+    const later = { ...looked, inputs: { category: "Groceries" } };
+    partial.content.steps = [
+      { ...missed, words: "Could not check your spending for Pets." },
+      { ...later, ended: "failed", words: "Could not check your spending for Groceries." },
+      later,
+    ];
     saved(question("ti_7", "And now?"), partial);
     open("/t/2026-11-20");
-    expect(await screen.findByText("Could not check your budget.")).toBeVisible();
+    expect(await screen.findByText("Could not check your spending for Pets.")).toBeVisible();
+    // The same lookup worked the second time.
+    expect(screen.queryByText("Could not check your spending for Groceries.")).toBeNull();
     expect(screen.queryByText(looked.words)).toBeNull();
   });
 

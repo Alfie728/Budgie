@@ -4,7 +4,6 @@ import json
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
 from typing import Any
 
 import psycopg
@@ -15,6 +14,8 @@ from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from psycopg import sql
 from sqlalchemy import make_url
+
+from budgie.model import Model
 
 
 @contextmanager
@@ -46,8 +47,7 @@ def drop(server: psycopg.Connection, name: str) -> None:
     server.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
-@dataclass(frozen=True)
-class Reply:
+class Reply(Model, arbitrary_types_allowed=True):
     """One scripted model call: what it says, the lookups it asks for, and how it ends.
 
     With an `error`, the text arrives first and the call then fails.

@@ -80,7 +80,7 @@ class ModelProblem(Exception):
         super().__init__(outcome)
 
 
-def asked(message: BaseMessage, role: str) -> bool:
+def marked_as(message: BaseMessage, role: str) -> bool:
     return message.additional_kwargs.get(_ROLE) == role
 
 
@@ -127,11 +127,11 @@ def tidy(messages: list[AnyMessage]) -> list[AnyMessage]:
     kept: list[AnyMessage] = []
     turn: list[AnyMessage] = []
     for message in messages:
-        if asked(message, "question"):
+        if marked_as(message, "question"):
             turn = []
         turn.append(message)
-        if asked(message, "answer"):
-            kept += [_without_thinking(m) for m in turn if not asked(m, "blocked")]
+        if marked_as(message, "answer"):
+            kept += [_without_thinking(m) for m in turn if not marked_as(m, "blocked")]
             turn = []
     return kept
 
@@ -146,8 +146,8 @@ def _answer(text: str) -> AIMessage:
     return AIMessage(text, additional_kwargs={_ROLE: "answer"})
 
 
-def _same(request: ToolCallRequest, call: ToolCall) -> str:
-    """Two lookups are the same when their inputs match once the defaults are filled in."""
+def _lookup_key(request: ToolCallRequest, call: ToolCall) -> str:
+    """The same for two lookups whose inputs match once the defaults are filled in."""
     schema = request.tool.tool_call_schema if request.tool else None
     inputs: Any = call["args"]
     if call["name"] != request.tool_call["name"]:
@@ -213,7 +213,7 @@ class Rules(AgentMiddleware[Record, Context]):
         # Several can be asked for at once, and each sees the same count from before them.
         place = next(i for i, each in enumerate(batch) if each["id"] == call["id"])
         number = len(steps) + place + 1
-        key = _same(request, call)
+        key = _lookup_key(request, call)
 
         def end(ended: Any, text: str, words: str, result: JsonValue = None) -> Command[Any]:
             if number == LIMIT:
@@ -230,12 +230,12 @@ class Rules(AgentMiddleware[Record, Context]):
         if number > LIMIT:
             return end("limit", prompt.last_lookup(LIMIT), wording.over_limit(name, inputs, LIMIT))
         for step in steps:
-            if step.ended == "ok" and key == _same(
+            if step.ended == "ok" and key == _lookup_key(
                 request, ToolCall(name=step.tool, args=step.inputs, id=None)
             ):
                 text = json.dumps(step.result, ensure_ascii=False)
                 return end("repeat", text, wording.repeated(step.words), step.result)
-        if any(key == _same(request, each) for each in batch[:place]):
+        if any(key == _lookup_key(request, each) for each in batch[:place]):
             return end("repeat", prompt.SAME, wording.repeated(""))
         try:
             reply = handler(request)

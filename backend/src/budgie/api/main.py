@@ -3,10 +3,9 @@
 import atexit
 
 from fastapi import FastAPI
-from langsmith import Client
 
 from budgie import config, db, llm
-from budgie.agents import Chat, Tracing
+from budgie.agents import Chat
 
 from . import create_app
 
@@ -18,14 +17,14 @@ def create() -> FastAPI:
 
 
 def _chat(settings: config.Settings) -> Chat | None:
-    """None without a key for Claude. Traced only when there is a key for LangSmith."""
+    """None without a key for Claude.
+
+    Not traced yet, even with a key for LangSmith. The design keeps it off until
+    a first real trace has been looked at.
+    """
     if settings.anthropic_key is None:
         return None
     url = settings.database_url.get_secret_value()
     memory = db.checkpoints(url)
     atexit.register(db.close, memory)
-    tracing = None
-    if settings.langsmith_key is not None:
-        client = Client(api_key=settings.langsmith_key.get_secret_value())
-        tracing = Tracing(client=client, project=f"budgie-{settings.profile}")
-    return Chat(db.engine(url), memory, llm.chat(settings.anthropic_key), tracing)
+    return Chat(db.engine(url), memory, llm.chat(settings.anthropic_key))

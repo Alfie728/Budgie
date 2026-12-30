@@ -11,25 +11,34 @@ from pydantic import JsonValue
 
 HIDDEN = "[number hidden]"
 
-_GAP = r"(?:[ \t\u00a0]{0,2}[-\u2010-\u2015]?[ \t\u00a0]{0,2}|\.)"
+_SPACE = r"[ \t\u00a0\u2000-\u200b\u202f\u205f\u3000]"
+_GAP = rf"(?:{_SPACE}{{0,2}}[-\u2010-\u2015]?{_SPACE}{{0,2}}|\.)"
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+_MONTH = r"(?:0?[1-9]|1[0-2])"
 _YEAR = r"(?:19|20)\d\d"
+_KEEP = rf"""
+        \$\s?(?!0\d|\d{{10}})\d[\d,]*(?:\.\d+)?                    # an amount: $250000
+      | (?<!\d)(?!\d{{10}})\d+\.\d\d(?![\d.])                       # an amount: 100000.00
+      | (?<![\d-]){_YEAR}-[01]\d-[0-3]\d(?!-?\d)                    # a date: 2026-11-25
+      | (?<!\d)(?<!\d[-./ ]){_DAY}(?:-{_MONTH}-|\.{_MONTH}\.|/{_MONTH}/|[ ]{_MONTH}[ ]){_YEAR}
+        (?![-./]?\d)                                              # a date: 25-11-2026
+      | (?<!\d)(?<!\d[-./ ]){_DAY}(?:-{_MONTH}-|\.{_MONTH}\.|/{_MONTH}/)\d\d
+        (?!{_GAP}\d|/)                                             # a date: 25-11-26
+      | (?<!\d){_YEAR}\s?[-\u2010-\u2015]\s?{_YEAR}(?!{_GAP}\d)     # years: 2025-2026
+"""
 _NUMBER = re.compile(
     rf"""
-    (?P<keep>
-        \$\s?\d[\d,]*(?:\.\d+)?                                     # an amount: $250000
-      | (?<!\d)\d+\.\d\d(?![\d.])                                   # an amount: 100000.00
-      | (?<![\d-]){_YEAR}-[01]\d-[0-3]\d(?!-?\d)                    # a date: 2026-11-25
-      | (?<![\d-])[0-3]?\d-[01]?\d-{_YEAR}(?!-?\d)                  # a date: 25-11-2026
-      | (?<!\d){_YEAR}\s?[-\u2010-\u2015]\s?{_YEAR}(?!{_GAP}\d)     # years: 2025-2026
-    )
+    (?P<keep>{_KEEP})
     # Six digits or more, however they are spaced: a BSB, an account or a card.
     | (?<!\d)\d(?:{_GAP}\d){{5,}}
+    # A card with its groups split by slashes.
+    | (?<!\d)\d{{4}}(?:/\d{{3,4}}){{2,}}
     # The last digits of a card, as banks print them: xx1234.
     | (?:x{{2,}}|\*{{2,}}|\u2022+)[ ]?\d{{3,}}
     # A shorter number that says what it is: account no. 4321.
-    | (?P<label>\b(?:account|acct?|a/c|bsb|card)\b
-        (?:[ :.#-]*(?:no|num|number|ending|in|is))*[ :.#-]*)
-      \d(?:{_GAP}\d){{2,}}
+    | (?P<label>\b(?:accounts?|accts?|acc|a/c|bsb|cards?)\b
+        (?:[\s:.\#()-]*\b(?:no|num|numbers?|ending|ending[ ]in|is|are)\b)*[\s:.\#()-]*)
+      (?!{_KEEP})\d(?:{_GAP}\d){{2,}}
     """,
     re.VERBOSE | re.IGNORECASE,
 )

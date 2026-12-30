@@ -2,7 +2,6 @@
 
 from collections.abc import Generator, Iterator, Mapping
 from contextvars import copy_context
-from dataclasses import dataclass
 from datetime import date
 from typing import Any, cast
 from uuid import uuid4
@@ -51,8 +50,7 @@ class Turn(Model):
 Event = Status | Words | Turn
 
 
-@dataclass(frozen=True)
-class Tracing:
+class Tracing(Model, arbitrary_types_allowed=True):
     """Where to send traces. Everything in one is already masked (decision 155)."""
 
     client: Client
@@ -99,7 +97,7 @@ class Chat:
                 "run_name": "chat",
                 "configurable": {"thread_id": f"{account}:{thread or 'setup'}"},
             },
-            tools.Context(account, today),
+            tools.Context(account=account, today=today),
         )
         try:
             for kind, data in updates:

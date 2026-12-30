@@ -8,7 +8,6 @@ import logging
 import time
 import traceback
 from collections.abc import Generator
-from dataclasses import dataclass, field
 from datetime import date
 from threading import Lock
 
@@ -52,16 +51,17 @@ class Running:
             self._threads.discard((account, thread))
 
 
-@dataclass(eq=False)
 class Asking:
     """A question that has been taken. It holds its thread until `end` is called."""
 
-    account: int
-    thread: date | None
-    text: str
-    today: date
-    running: Running = field(repr=False)
-    answer: Generator[events.StreamEvent] | None = None
+    def __init__(self, running: Running, account: int, thread: date | None, today: date) -> None:
+        running.start(account, thread)
+        self._running = running
+        self.account = account
+        self.thread = thread
+        self.today = today
+        self.text = ""
+        self.answer: Generator[events.StreamEvent] | None = None
 
     def end(self) -> None:
         """Stop the answer if it is still going, then free the thread.
@@ -76,7 +76,7 @@ class Asking:
                 break
             except ValueError:  # Still running.
                 time.sleep(0.05)
-        self.running.end(self.account, self.thread)
+        self._running.end(self.account, self.thread)
 
 
 def accept(
@@ -90,10 +90,10 @@ def accept(
     """Take a question and save it, or find the last one again when there is no text."""
     if text is not None and not text.strip():
         raise Refused(422, "Type a question first.")
-    items = threads.open_thread(session, account, thread, today)
-    running.start(account, thread)
-    asking = Asking(account, thread, "", today, running)
+    asking = Asking(running, account, thread, today)
     try:
+        # Read once the thread is held, or an answer finishing now could be asked for again.
+        items = threads.open_thread(session, account, thread, today)
         if text is None:
             asking.text = _unanswered(items)
         else:

@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Literal
 
@@ -13,6 +12,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from budgie.categorise.taxonomy_v1 import CATEGORIES
+from budgie.model import Model
 from budgie.privacy import mask_all
 
 from . import lookups
@@ -22,8 +22,7 @@ from .results import Result
 _SPENDING = ", ".join(c.name for c in CATEGORIES if c.spending)
 
 
-@dataclass(frozen=True)
-class Context:
+class Context(Model):
     """Who is asking, and when. Claude never sees or chooses these."""
 
     account: int
@@ -44,9 +43,9 @@ From = Annotated[date | None, Field(description="First day, in place of a period
 To = Annotated[date | None, Field(description="Last day, in place of a period")]
 Category = Annotated[str | None, Field(description=f"One category: {_SPENDING}")]
 Merchant = Annotated[str | None, Field(description="Part of one shop's name")]
-ShopType = Annotated[
+MerchantType = Annotated[
     str | None,
-    Field(description='A kind of shop in the person\'s own words, such as "bubble tea"'),
+    Field(description='A merchant type in the person\'s own words, such as "bubble tea"'),
 ]
 
 
@@ -79,14 +78,18 @@ def build(engine: Engine) -> list[BaseTool]:
         group_by: lookups.GroupBy = "category",
         category: Category = None,
         merchant: Merchant = None,
-        merchant_type: ShopType = None,
+        merchant_type: MerchantType = None,
         compare: Annotated[
-            bool, Field(description="Also compare with the same number of days just before")
+            bool,
+            Field(
+                description="Also compare with the cycle before, up to the same day, or with "
+                "the same number of days just before when dates are given"
+            ),
         ] = False,
         limit: Annotated[int, Field(ge=1, le=20)] = 10,
     ) -> str:
         """What was spent over some dates, in total and by group, with refunds taken off. Filter
-        by category, by one shop or by a kind of shop. Use it for "what did I spend on eating
+        by category, by one shop or by a merchant type. Use it for "what did I spend on eating
         out?", "how much on bubble tea?" or "more than last month?". The period can also be "all"
         for the whole history."""
 
@@ -118,7 +121,7 @@ def build(engine: Engine) -> list[BaseTool]:
         date_from: From = None,
         date_to: To = None,
         category: Category = None,
-        merchant_type: ShopType = None,
+        merchant_type: MerchantType = None,
         direction: Annotated[
             Literal["out", "in"] | None, Field(description="Money out or money in")
         ] = None,

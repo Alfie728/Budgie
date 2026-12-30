@@ -100,7 +100,7 @@ def test_every_grouping_adds_up_to_the_same_total(
     assert sum(cents) == whole
 
 
-def test_a_kind_of_shop_is_found_in_the_persons_own_words(look: Any) -> None:
+def test_a_merchant_type_is_found_in_the_persons_own_words(look: Any) -> None:
     step = look("get_spending", merchant_type="bubble tea", period="all")
     assert step.result["counting"] == ["Tea and boba"]
     assert step.words.startswith(
@@ -125,6 +125,13 @@ def test_a_comparison_is_like_for_like_and_already_worked_out(look: Any) -> None
     assert (finished["first_day"], finished["last_day"]) == ("2026-10-23", "2026-11-05")
     days = look("get_spending", date_from="2026-11-10", date_to="2026-11-12", compare=True).result
     assert days["compared_with"]["first_day"] == "2026-11-07"
+
+
+def test_a_part_of_a_cycle_is_not_compared_as_if_it_were_whole(look: Any) -> None:
+    """The history starts on 3 December 2024, inside the cycle before this one."""
+    result = look("get_spending", period="2024-12-10", compare=True).result
+    assert "compared_with" not in result and "more_than_before" not in result
+    assert any("does not have all of the dates before" in note for note in result["missing"])
 
 
 def test_transactions_are_searched_filtered_and_capped(look: Any) -> None:

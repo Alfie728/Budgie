@@ -23,13 +23,16 @@ export function shown(items: readonly ThreadItem[], retrying: boolean): ThreadIt
   });
 }
 
-/** What an answer could not check: lookups that never ran, and that no later one made up for. */
+const same = (a: Step, b: Step) =>
+  a.tool === b.tool && JSON.stringify(a.inputs) === JSON.stringify(b.inputs);
+
+/** What an answer could not check: lookups that failed or never ran, unless the same one later worked. */
 export function unchecked(steps: readonly Step[]): string[] {
   const lines = steps
     .filter(
       (step, index) =>
         (step.ended === "failed" || step.ended === "limit") &&
-        !steps.slice(index + 1).some((later) => later.tool === step.tool && later.ended === "ok"),
+        !steps.slice(index + 1).some((later) => later.ended === "ok" && same(later, step)),
     )
     .map((step) => step.words);
   return [...new Set(lines)].filter(Boolean);

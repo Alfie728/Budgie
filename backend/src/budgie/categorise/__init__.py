@@ -15,7 +15,7 @@ __all__ = [
     "ReviewCase",
     "Result",
     "SavedRow",
-    "ShopType",
+    "MerchantType",
     "Scope",
     "categories",
     "accept",
@@ -24,7 +24,7 @@ __all__ = [
     "proposals",
     "review",
     "run",
-    "shop_types",
+    "merchant_types",
 ]
 
 
@@ -35,7 +35,7 @@ def categories(session: Session, account_id: int) -> list[Category]:
     return [Category.model_validate(row, from_attributes=True) for row in rows]
 
 
-class ShopType(Model):
+class MerchantType(Model):
     """A merchant type and the merchants that have it, such as tea and boba shops."""
 
     slug: str
@@ -44,7 +44,7 @@ class ShopType(Model):
     merchants: frozenset[int]
 
 
-def shop_types(session: Session, account_id: int) -> list[ShopType]:
+def merchant_types(session: Session, account_id: int) -> list[MerchantType]:
     """Every merchant type in use, except the ones the user turned down."""
     rows = session.execute(
         select(TypeRow, Merchant.id)
@@ -61,7 +61,7 @@ def shop_types(session: Session, account_id: int) -> list[ShopType]:
         found[kind.slug] = kind
         merchants.setdefault(kind.slug, set()).add(merchant)
     return [
-        ShopType(
+        MerchantType(
             slug=slug,
             name=kind.name,
             definition=kind.definition,

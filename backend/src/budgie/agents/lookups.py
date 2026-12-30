@@ -50,11 +50,11 @@ def _category(session: Session, account: int, wanted: str) -> categorise.Categor
     raise ToolException(f"There is no category {wanted!r}. Use: {', '.join(c.name for c in found)}")
 
 
-def _shop_type(
+def _merchant_type(
     session: Session, account: int, wanted: str
-) -> tuple[categorise.ShopType | None, tuple[str, ...]]:
-    """The kind of shop meant, by name or by the words in its description."""
-    found = categorise.shop_types(session, account)
+) -> tuple[categorise.MerchantType | None, tuple[str, ...]]:
+    """The merchant type meant, by name or by the words in its description."""
+    found = categorise.merchant_types(session, account)
     words = set(wanted.casefold().replace("_", " ").replace("-", " ").split())
     for each in found:
         if words in (set(each.name.casefold().split()), set(each.slug.split("_"))):
@@ -136,11 +136,11 @@ def spending(
     if merchant:
         counting.append(f'"{merchant}"')
     if merchant_type:
-        kind, choices = _shop_type(session, account, merchant_type)
+        kind, choices = _merchant_type(session, account, merchant_type)
         if kind is None:
             return Spending(
                 as_of=dates.as_of,
-                missing=(f'No single kind of shop matches "{merchant_type}".',),
+                missing=(f'No single merchant type matches "{merchant_type}".',),
                 merchant_types=choices,
             )
         counting.append(kind.name)
@@ -170,8 +170,10 @@ def spending(
     if compare:
         earlier = _before(session, account, today, dates.first, dates.last, period)
         if earlier is None:
-            missing += ("There is nothing earlier to compare with.",)
+            missing += ("Budgie does not have all of the dates before these to compare with.",)
         else:
+            known = ledger.coverage(session, account, dates.last)
+            missing += tuple(g for g in gaps(known.gaps, *earlier) if g not in missing)
             before = _totals(rows(*earlier), name)
             total_before = sum(cents for cents, _ in before.values())
             compared = Before(
@@ -231,11 +233,11 @@ def transactions(
     wanted = _category(session, account, category) if category else None
     kind = None
     if merchant_type:
-        kind, choices = _shop_type(session, account, merchant_type)
+        kind, choices = _merchant_type(session, account, merchant_type)
         if kind is None:
             return Transactions(
                 as_of=dates.as_of,
-                missing=(f'No single kind of shop matches "{merchant_type}".',),
+                missing=(f'No single merchant type matches "{merchant_type}".',),
                 merchant_types=choices,
             )
     if dates.last is None:
@@ -293,17 +295,19 @@ def _before(
 ) -> tuple[date, date] | None:
     """The dates to compare with: as many days into the cycle before, or the days just before."""
     length = last - first
+    known = ledger.coverage(session, account, last)
+    if known.first is None:
+        return None
     if period and period != "all":
         found = cycle(session, account, period, today)
-        if found.previous is None:
+        if found.previous is None or found.previous < known.first:
             return None
         start = found.previous
         # A finished cycle is compared with the whole of the one before it.
         whole = found.through == found.end - DAY
         return start, found.start - DAY if whole else min(start + length, found.start - DAY)
-    known = ledger.coverage(session, account, last)
     start = first - length - DAY
-    return (start, first - DAY) if known.first and known.first <= start else None
+    return (start, first - DAY) if known.first <= start else None
 
 
 def overview(session: Session, account: int, today: date, wanted: str) -> CycleOverview:
