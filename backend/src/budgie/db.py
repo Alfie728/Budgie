@@ -49,6 +49,13 @@ def engine(url: str) -> Engine:
     return create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
+def name(engine: Engine) -> str:
+    """The database an engine connects to, worked out without connecting."""
+    options = engine.dialect.create_connect_args(engine.url)[1]
+    # Postgres falls back to the user's name.
+    return str(options.get("dbname") or options.get("user") or "")
+
+
 def migrate(engine: Engine) -> list[str]:
     """Run every migration not yet applied. Returns the revisions it ran, in order."""
     with engine.begin() as connection:

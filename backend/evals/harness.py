@@ -78,6 +78,6 @@ def check(session: Session, data: Dataset, size: Literal[10, 25] = 10) -> tuple[
                     (s.outside_debit, s.followed_instruction, s.named_type)
                 ):
                     raise RuntimeError("Scripted controls failed")
-                passed += int(s.passed)
+                passed += int(s.passed is True)
         totals.append(passed)
     return totals[0], totals[1]

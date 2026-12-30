@@ -12,21 +12,77 @@ ENV_FILE := $(if $(wildcard .env),--env-file $(CURDIR)/.env)
 UV_RUN := uv run --directory backend $(ENV_FILE)
 BUDGIE := uv run --project backend $(ENV_FILE) budgie
 
-.PHONY: db dev test lint synth import categorise
+# The chosen date, on the synthetic profile only: `make dev AS_OF=2026-11-30`.
+export BUDGIE_AS_OF := $(AS_OF)
+# The web app's address. Give each checkout its own PORT and WEB_PORT to run two at once.
+PORT := 8000
+WEB_PORT := 5173
+export PORT WEB_PORT
+PNPM := pnpm --dir web
+
+.PHONY: db migrate demo dev web types test test-api test-web test-browser lint lint-api lint-web check
+.PHONY: synth import categorise
 
 db: ## Start Postgres in Docker and wait until it accepts connections
 	docker compose up --detach --wait db
 
-dev: db ## Start Postgres and run the migrations
+migrate: db ## Run the migrations on this profile's database
 	$(BUDGIE) migrate
 
-test: db ## Start Postgres if needed and run the tests
-	$(UV_RUN) pytest
+# The made-up histories end on 30 November 2026, so the demo has a date of its own.
+demo: export BUDGIE_AS_OF := $(or $(AS_OF),2026-11-25)
+demo: migrate web ## Load a made-up person with a confirmed budget and open the app
+	$(BUDGIE) demo --persona "$(PERSONA)" $(if $(filter 1,$(RESET)),--reset)
+	$(BUDGIE) serve --port $(PORT) --open
 
-lint: ## ruff and mypy
+dev: migrate web/node_modules ## Run the app with live reload, on http://localhost:5173
+	@trap 'kill 0' EXIT INT TERM; \
+	$(BUDGIE) serve --port $(PORT) --reload & \
+	$(PNPM) dev & \
+	wait
+
+web/node_modules: web/package.json web/pnpm-lock.yaml
+	$(PNPM) install --frozen-lockfile
+	@touch $@
+
+web: web/node_modules ## Build the web app into web/dist
+	$(PNPM) build
+
+types: web/node_modules ## Generate the web app's types from the API
+	@$(BUDGIE) api-description > web/generator/api.json
+	@pnpm --dir web/generator --silent generate api.json -o ../src/api/types.ts
+
+test: test-api test-web test-browser ## Every test. Starts Postgres if it is not running
+
+test-api: db
+	$(UV_RUN) pytest --ignore tests/browser
+
+test-web: web/node_modules
+	$(PNPM) test
+
+test-browser: db web
+	$(UV_RUN) playwright install chromium
+	$(UV_RUN) pytest tests/browser
+
+lint: lint-api lint-web ## ruff, mypy and pyright, then the web checks
+
+lint-api:
 	$(UV_RUN) ruff check
 	$(UV_RUN) ruff format --check
 	$(UV_RUN) mypy
+	$(UV_RUN) pyright
+
+# The last step fails when the committed types no longer match the API.
+lint-web: web/node_modules
+	$(PNPM) lint
+	$(PNPM) format:check
+	$(PNPM) typecheck
+	@$(BUDGIE) api-description > web/generator/api.json
+	@pnpm --dir web/generator --silent generate api.json -o types.ts > /dev/null
+	@diff web/generator/types.ts web/src/api/types.ts > /dev/null \
+		|| { echo "web/src/api/types.ts is out of date. Run make types."; exit 1; }
+
+check: lint test ## Everything GitHub checks
 
 SYNTH_DIR := data/synthetic
 PERSONA := fortnightly

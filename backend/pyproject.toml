@@ -5,13 +5,15 @@ description = "A personal finance agent for one person running their own copy."
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "fastapi>=0.170.2",
     "httpx>=0.29.0",
     "langchain-anthropic>=1.9.1",
     "langsmith>=0.16.12",
     "psycopg[binary]>=3.3.10",
     "pydantic>=2.14.4",
-    "pydantic-settings>=2.16.4,<2.17",  # config.py relies on two of its internals
+    "pydantic-settings>=2.16.4,<2.17", # config.py relies on two of its internals
     "sqlalchemy>=2.1.10",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
@@ -24,6 +26,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "mypy>=2.4.1",
+    "playwright>=1.66.1",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "ruff>=0.17.7",

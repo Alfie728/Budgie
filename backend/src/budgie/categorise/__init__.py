@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .review import ReviewCase, accept, decide_type, proposals, review
-from .service import Result, SavedRow, correct, run
+from .service import Result, SavedRow, Scope, correct, run
 from .tables import CategoryRow
 from .taxonomy_v1 import Category
 
@@ -13,6 +13,7 @@ __all__ = [
     "ReviewCase",
     "Result",
     "SavedRow",
+    "Scope",
     "categories",
     "accept",
     "correct",

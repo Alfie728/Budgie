@@ -79,6 +79,7 @@ def _tagger(persona: Rhythm) -> llm.Scripted:
         *,
         memo: str | None = None,
         incoming: bool = False,
+        confidence: float = 1.0,
     ) -> None:
         index = len(cases) + 1
         if memo is None:
@@ -91,7 +92,9 @@ def _tagger(persona: Rhythm) -> llm.Scripted:
         if kind and kind not in ("tea_and_boba", "food_delivery", "fast_food"):
             merchant_type = llm.Proposal(name=kind, definition=f"A {kind} merchant")
         answers.append(
-            llm.Answer(id=index, category=category, merchant_type=merchant_type, confidence=1.0)
+            llm.Answer(
+                id=index, category=category, merchant_type=merchant_type, confidence=confidence
+            )
         )
         if len(cases) == 25:
             flush()
@@ -118,8 +121,9 @@ def _tagger(persona: Rhythm) -> llm.Scripted:
         tag("Example Cloud Storage", "subscriptions", "subscription")
         tag("Example Eats", "eating_out", "food_delivery", "Sydney")
         tag("Example Electronics", "shopping", "electronics", "Sydney")
-        tag("Example Fish House", "eating_out", "restaurant", "Coastville")
-        tag("Example Grill", "eating_out", "restaurant", "Coastville")
+        # Two unsure answers, so the review list has something in it.
+        tag("Example Fish House", "eating_out", "restaurant", "Coastville", confidence=0.4)
+        tag("Example Grill", "eating_out", "restaurant", "Coastville", confidence=0.3)
         tag("Example Grocer", "shopping", "grocer", "Sampleville")
         tag("Example Gym", "fitness", "gym")
         tag("Example Matcha", "eating_out", "tea_and_boba", "Sampleville")
@@ -147,13 +151,20 @@ def _tagger(persona: Rhythm) -> llm.Scripted:
     return llm.Scripted(script)
 
 
-def setup(session: Session, account_id: int, persona: Rhythm, as_of: date) -> None:
+def setup(
+    session: Session,
+    account_id: int,
+    persona: Rhythm,
+    as_of: date,
+    settings: config.Settings | None = None,
+) -> None:
     """Tag a fresh export, then leave the confirmations in the caller's transaction."""
-    if config.load().profile != "synthetic":
+    settings = settings or config.load()
+    if settings.profile != "synthetic":
         raise ValueError("Setup requires the synthetic profile")
     choices = {"weekly": _WEEKLY, "monthly": _MONTHLY, "fortnightly": _FORTNIGHTLY}[persona]
     tagger = _tagger(persona)
-    result = categorise.run(session, account_id, tagger)
+    result = categorise.run(session, account_id, tagger, settings=settings)
     tagger.assert_done()
     if result.failed_batches:
         raise ValueError("Synthetic tagging failed")

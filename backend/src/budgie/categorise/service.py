@@ -35,9 +35,15 @@ class _Plan(Model):
     types: list[llm.MerchantType]
 
 
-def run(session: Session, account_id: int, tagger: llm.Tagger | None = None) -> Result:
+def run(
+    session: Session,
+    account_id: int,
+    tagger: llm.Tagger | None = None,
+    *,
+    settings: config.Settings | None = None,
+) -> Result:
     """Local runs can join the caller's transaction. Tagging needs a fresh session."""
-    settings = config.load()
+    settings = settings or config.load()
     if isinstance(tagger, llm.Live):
         if settings.profile != tagger.settings.profile:
             raise ValueError("Tagger profile mismatch")

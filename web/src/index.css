@@ -1,0 +1,44 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/hanken-grotesk";
+
+/* A budgerigar's own colours. Yellow marks one thing only: what is safe to spend. */
+@theme {
+  --color-ink: #17231b;
+  --color-soft: #55635a;
+  --color-line: #dbe3dc;
+  --color-perch: #eef4ee;
+  --color-wing: #1f7a33;
+  --color-face: #f7d93e;
+  --color-cere: #3547a8;
+  --color-over: #b3261e;
+  --color-warn: #fdecea;
+  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  body {
+    @apply bg-white text-ink antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-cere);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

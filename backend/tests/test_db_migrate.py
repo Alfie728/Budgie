@@ -1,3 +1,5 @@
+from datetime import date
+
 import psycopg
 from alembic import command
 from alembic.config import Config
@@ -38,10 +40,11 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
         "0003_plan",
         "0004_plan_evidence",
         "0005_confidence",
+        "0006_threads",
     ]
     assert second == []
     with psycopg.connect(empty_database_url) as conn:
-        assert _migration_record(conn) == record == [("0005_confidence",)]
+        assert _migration_record(conn) == record == [("0006_threads",)]
         assert _tables(conn) == tables
     assert tables == {
         "alembic_version",
@@ -60,6 +63,8 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
         "budget_payers",
         "budget_amounts",
         "category_mappings",
+        "threads",
+        "thread_items",
     }
 
 
@@ -97,6 +102,7 @@ def test_migrations_create_the_three_ledger_tables_with_their_columns(
         "sha256",
         "first_date",
         "last_date",
+        "received_on",
         "rows_total",
         "rows_new",
         "rows_matched",
@@ -258,6 +264,7 @@ def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
         "0003_plan",
         "0004_plan_evidence",
         "0005_confidence",
+        "0006_threads",
     ]
     assert _migrate(empty_database_url) == []
     engine = db.engine(empty_database_url)
@@ -320,7 +327,7 @@ def test_plan_upgrade_preserves_confirmed_amounts_and_limits_old_payer_correctio
             INSERT INTO recurring (account_id,merchant_id,incoming,confirmed_on,evidence)
               VALUES (1,1,true,'2026-01-05','{"category":null}');
         """)
-    assert db.migrate(engine) == ["0004_plan_evidence", "0005_confidence"]
+    assert db.migrate(engine) == ["0004_plan_evidence", "0005_confidence", "0006_threads"]
     with Session(engine) as session:
         approved = money.plan(session, account, date(2026, 1, 6))
         assert approved and (approved.target, approved.expected) == (10000, 100000)
@@ -353,10 +360,32 @@ def test_confidence_upgrade_preserves_review_and_missing_scores(empty_database_u
                        (1, 'lake', 'Lake', 'high', NULL),
                        (1, 'park', 'Park', NULL, 'unresolved')
             """)
-        assert db.migrate(engine) == ["0005_confidence"]
+        assert db.migrate(engine) == ["0005_confidence", "0006_threads"]
         with engine.connect() as connection:
             assert connection.exec_driver_sql(
                 "SELECT confidence, review FROM merchants ORDER BY key"
             ).all() == [(0.0, "low"), (0.5, None), (1.0, None), (None, "unresolved")]
+    finally:
+        engine.dispose()
+
+
+def test_files_already_imported_arrived_on_the_day_they_were_stored(
+    empty_database_url: str,
+) -> None:
+    engine = db.engine(empty_database_url)
+    try:
+        with engine.begin() as connection:
+            command.upgrade(db._alembic_config(connection), "0005_confidence")
+            connection.exec_driver_sql("INSERT INTO accounts (name) VALUES ('Earlier')")
+            # 8pm on Sunday in London is already Monday in Sydney.
+            connection.exec_driver_sql("""
+                INSERT INTO imports (account_id, source, sha256, rows_total, rows_new,
+                    rows_matched, rows_enriched, rows_unmatched, rows_ignored, created_at)
+                VALUES (1, 'csv', 'a', 1, 1, 0, 0, 0, 0, '2026-03-01 20:00+00')
+            """)
+        assert db.migrate(engine) == ["0006_threads"]
+        with engine.connect() as connection:
+            received = connection.exec_driver_sql("SELECT received_on FROM imports").scalar_one()
+        assert received == date(2026, 3, 2)
     finally:
         engine.dispose()
