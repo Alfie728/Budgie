@@ -17,7 +17,7 @@ from budgie.privacy import mask_all
 
 from . import lookups
 from .periods import resolve
-from .results import Result
+from .results import RecurringKind, Result
 
 # A billion dollars. Anything larger is a slip.
 _MOST = 1e9
@@ -165,7 +165,7 @@ def build(engine: Engine) -> list[BaseTool]:
     @tool
     def check_affordability(
         runtime: Runtime,
-        amount: Annotated[float, Field(gt=0, le=_MOST, description="What it costs, in dollars")],
+        amount: Annotated[float, Field(ge=0.01, le=_MOST, description="What it costs, in dollars")],
         by: Annotated[
             date | None, Field(description="The day it would be bought, when one was given")
         ] = None,
@@ -182,7 +182,7 @@ def build(engine: Engine) -> list[BaseTool]:
         runtime: Runtime,
         amount: Annotated[
             float | None,
-            Field(gt=0, le=_MOST, description="An amount to save up for, in dollars"),
+            Field(ge=0.01, le=_MOST, description="An amount to save up for, in dollars"),
         ] = None,
         already_saved: Annotated[
             float | None,
@@ -214,13 +214,16 @@ def build(engine: Engine) -> list[BaseTool]:
     def list_recurring(
         runtime: Runtime,
         kind: Annotated[
-            lookups.RecurringKind | None, Field(description="Only one kind, or all of them")
+            RecurringKind | None, Field(description="Only one kind, or all of them")
         ] = None,
+        limit: Annotated[int, Field(ge=1, le=20)] = 10,
     ) -> str:
         """Regular bills, subscriptions and pay: how often, the usual amount, when each is next
-        due, and what the bills and subscriptions come to in a month and a year."""
+        due, and what the bills and subscriptions come to in a month and a year. The totals leave
+        out anything that may have stopped, and bills nobody has confirmed."""
         return read(
-            runtime, lambda s, account, today: lookups.recurring_items(s, account, today, kind)
+            runtime,
+            lambda s, account, today: lookups.recurring_items(s, account, today, kind, limit),
         )
 
     return [

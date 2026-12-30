@@ -129,9 +129,15 @@ class Affordability(Result):
     affordable: Literal["yes", "no", "in_budget_but_cash_is_short"] | None = None
     left_after: str | None = None
     short_by: str | None = None
+    already_overspent_by: str | None = None
     until_payday: date | None = None
     effect_on_savings: str | None = None
+    # How far under the buffer the bank balance would end.
+    cash_short_by: str | None = None
     warning: str | None = None
+
+
+RateName = Literal["savings target", "average of recent finished cycles"]
 
 
 class PastCycle(Model):
@@ -145,7 +151,7 @@ class PastCycle(Model):
 class Pace(Model):
     """How long an amount takes at one rate of saving."""
 
-    rate: Literal["savings target", "average of recent finished cycles"]
+    rate: RateName
     saved_each_cycle: str
     takes: str
     done_by: date | None = None
@@ -174,7 +180,8 @@ class HoldBack(Model):
 class BalanceProjection(Result):
     today: date
     until_payday: date | None = None
-    balance_now: str | None = None
+    # From the newest transaction, so as old as `as_of`.
+    last_known_balance: str | None = None
     bills_still_to_come: str | None = None
     still_to_save: str | None = None
     day_to_day_spending_expected: str | None = None
@@ -186,24 +193,35 @@ class BalanceProjection(Result):
     still_short_after_that: str | None = None
 
 
+RecurringKind = Literal["income", "bill", "subscription"]
+
+
 class RecurringItem(Model):
     name: str
-    kind: Literal["income", "bill", "subscription"]
+    kind: RecurringKind
     how_often: str
     usual_amount: str
     last_paid: date
     next_due: date | None = None
     due_but_not_seen_yet: date | None = None
     new_price: str | None = None
+    missed_in_a_row: int | None = None
     confirmed: bool
 
 
+class RecurringList(Model):
+    # How many there are, before the list was cut short.
+    count: int
+    items: tuple[RecurringItem, ...]
+
+
 class RecurringItems(Result):
-    # Said even at 0, because an empty list is left out.
-    count: int | None = None
-    items: tuple[RecurringItem, ...] = ()
-    # Bills and subscriptions in `items`, spread evenly over the year.
+    today: date
+    regular: RecurringList | None = None
+    # Every bill and subscription in `regular`, listed or not, spread evenly over the year.
     total_a_month: str | None = None
     total_a_year: str | None = None
-    # A pattern in the history that nobody has confirmed is a bill, such as a weekly coffee.
-    looks_regular_but_not_confirmed: tuple[RecurringItem, ...] = ()
+    # Missed more than once in a row. Not in the totals.
+    may_have_stopped: RecurringList | None = None
+    # A pattern nobody has confirmed is a bill, such as a weekly coffee. Not in the totals.
+    looks_regular_but_not_confirmed: RecurringList | None = None

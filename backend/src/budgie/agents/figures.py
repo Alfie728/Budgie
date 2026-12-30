@@ -116,11 +116,12 @@ def wrong(text: str, allowed: Set[int]) -> list[str]:
     for match in _AMOUNT.finditer(text):
         written = next(match[g] for g in _WRITTEN if match[g])
         cents = _cents(written)
-        if cents is not None and (match["unit"] or "").lower() in ("c", "cent", "cents"):
+        in_cents = (match["unit"] or "").lower() in ("c", "cent", "cents")
+        if cents is not None and in_cents:
             cents = cents // 100 if cents % 100 == 0 else None
         if scale := match["scale"] or match["named_scale"] or match["short_scale"]:
             # "$30k" is right when it is exactly an allowed amount, and never when it is rounded.
-            whole = "," not in written and match["unit"] not in ("c", "cent", "cents")
+            whole = "," not in written and not in_cents
             exact = Decimal(written.replace(",", "")).scaleb(_THOUSANDS[scale.lower()] + 2)
             cents = int(exact) if whole and exact == exact.to_integral_value() else None
         second = match["second"] and _cents(match["second"]) not in allowed

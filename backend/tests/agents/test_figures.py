@@ -68,6 +68,7 @@ def test_allowed_text_arrives_whole_at_every_split(text: str) -> None:
         ("You have $1.55k left.", "1.55k"),
         ("You have $30,000k left.", "30,000k"),
         ("You have 30 thousand cents left.", "30 thousand"),
+        ("You have 30k Cents left.", "30k"),
         ("Between $32.40 and 43.", "43"),
         ("It is $32.40-99.", "99"),
         ("It is $32.40 to 99", "99"),

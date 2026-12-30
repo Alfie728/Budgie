@@ -5,7 +5,16 @@ from .approval import review
 from .cash import Projection
 from .comparison import compare
 from .earlier import Basis, Earlier, Period, earlier, purchases, spending
-from .goals import Past, Reach, reach, recent
+from .goals import (
+    LONGEST_YEARS,
+    FinishedCycle,
+    TimeToSave,
+    average_rate,
+    finished,
+    saved,
+    target_rate,
+    time_to_save,
+)
 from .models import Choices, Draft, Kind, Plan, PlanPreview, Selection
 from .overview import Overview, overview
 from .periods import Found, UnknownPeriod, find
@@ -15,10 +24,14 @@ from .store import confirm, line_names, plan
 __all__ = [
     "afford",
     "Verdict",
-    "recent",
-    "reach",
-    "Past",
-    "Reach",
+    "LONGEST_YEARS",
+    "FinishedCycle",
+    "TimeToSave",
+    "average_rate",
+    "finished",
+    "saved",
+    "target_rate",
+    "time_to_save",
     "compare",
     "earlier",
     "Basis",

@@ -8,16 +8,17 @@ from collections import defaultdict
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
+from fractions import Fraction
 from typing import Literal
 
 from langchain_core.tools import ToolException
 from sqlalchemy.orm import Session
 
 from budgie import categorise, ledger, money, recurring
-from budgie.cycles.calendar import DAY, PER_YEAR
+from budgie.cycles.calendar import DAY
 from budgie.model import Model
 
-from .periods import Range, cycle, day, gaps
+from .periods import Range, cycle, day, days, gaps
 from .results import (
     Affordability,
     BalanceProjection,
@@ -31,8 +32,11 @@ from .results import (
     Line,
     Pace,
     PastCycle,
+    RateName,
     RecurringItem,
     RecurringItems,
+    RecurringKind,
+    RecurringList,
     Row,
     SafeToSpend,
     Spending,
@@ -48,6 +52,10 @@ def _change(cents: int, before: int) -> tuple[str | None, str | None]:
     """How much more, or how much less, worked out here so that Claude never subtracts."""
     difference = dollars(abs(cents - before))
     return difference if cents > before else None, difference if cents < before else None
+
+
+def _still_to_save(saved: int, target: int) -> str | None:
+    return dollars(target - saved) if saved < target else None
 
 
 def _category(session: Session, account: int, wanted: str) -> categorise.Category:
@@ -379,9 +387,7 @@ def overview(session: Session, account: int, today: date, wanted: str) -> CycleO
             "income": dollars(figures.income),
             "saved": dollars(figures.saved),
             "savings_target": dollars(figures.target),
-            "still_to_save": dollars(figures.target - figures.saved)
-            if figures.saved < figures.target
-            else None,
+            "still_to_save": _still_to_save(figures.saved, figures.target),
         }
     )
 
@@ -399,6 +405,8 @@ class _Now(Model):
     as_of: date | None
     missing: tuple[str, ...]
     figures: money.Overview | None = None
+    # The data stops before a payday that has since passed, so what is left now is not known.
+    outdated: bool = False
 
 
 def _now(session: Session, account: int, today: date) -> _Now:
@@ -419,7 +427,14 @@ def _now(session: Session, account: int, today: date) -> _Now:
             ]
         else:
             missing.append(_WITHHELD[reason])
-    return _Now(as_of=found.as_of, missing=tuple(missing), figures=figures)
+    payday = figures.next_payday
+    outdated = payday is not None and payday <= today
+    if payday and outdated:
+        missing.append(
+            f"Budgie's data stops on {day(figures.as_of)}, before the payday on {day(payday)}, so "
+            "what is left since then is not known."
+        )
+    return _Now(as_of=found.as_of, missing=tuple(missing), figures=figures, outdated=outdated)
 
 
 def safe_to_spend(session: Session, account: int, today: date) -> SafeToSpend:
@@ -461,36 +476,34 @@ def safe_to_spend(session: Session, account: int, today: date) -> SafeToSpend:
     )
 
 
-def _past_payday(until: date | None, payday: date | None, today: date) -> tuple[str, ...]:
-    """What to say when a date is outside what Budgie can work out."""
-    if until is None or payday is None:
-        return ()
-    if until < today:
+def _not_past(wanted: date | None, today: date) -> None:
+    if wanted and wanted < today:
         raise ToolException("The date has passed. Leave it out to look as far as the next payday.")
-    if until <= payday:
-        return ()
-    return (f"Budgie can only work this out as far as the next payday, {day(payday)}.",)
 
 
 def affordability(
     session: Session, account: int, today: date, amount: float, by: date | None
 ) -> Affordability:
+    _not_past(by, today)
     now = _now(session, account, today)
     cents = _cents(amount)
     assert cents is not None
     shared = Affordability(as_of=now.as_of, today=today, amount=dollars(cents), missing=now.missing)
-    verdict = money.afford(now.figures, cents) if now.figures else None
+    verdict = money.afford(now.figures, cents) if now.figures and not now.outdated else None
     if now.figures is None or verdict is None:
         return shared
     payday = now.figures.next_payday
     shared = shared.model_copy(update={"until_payday": payday})
-    if late := _past_payday(by, payday, today):
-        return shared.model_copy(update={"missing": (*now.missing, *late)})
+    if by and payday and by > payday:
+        late = f"Budgie can only work this out as far as the next payday, {day(payday)}."
+        return shared.model_copy(update={"missing": (*now.missing, late)})
     if not verdict.fits:
+        overspent = -(verdict.left + cents)
         return shared.model_copy(
             update={
                 "affordable": "no",
-                "short_by": dollars(-verdict.left),
+                "short_by": dollars(-verdict.left) if overspent <= 0 else None,
+                "already_overspent_by": dollars(overspent) if overspent > 0 else None,
                 "effect_on_savings": "It would use money meant for bills or savings.",
             }
         )
@@ -498,9 +511,10 @@ def affordability(
         update={
             "affordable": "in_budget_but_cash_is_short" if verdict.gap else "yes",
             "left_after": dollars(verdict.left),
-            "effect_on_savings": "The savings target for this cycle is still met.",
-            "warning": f"The bank balance is expected to end {dollars(verdict.gap)} below the "
-            "buffer before payday, so there may not be the cash for it."
+            "effect_on_savings": "The savings target for this cycle is still covered.",
+            "cash_short_by": dollars(verdict.gap) if verdict.gap else None,
+            "warning": "The bank balance is expected to end below the buffer before payday, so "
+            "there may not be the cash for it."
             if verdict.gap
             else None,
         }
@@ -508,21 +522,52 @@ def affordability(
 
 
 _CYCLES = {"weekly": "week", "fortnightly": "fortnight", "monthly": "month"}
+_DAYS_IN_A_MONTH = 365.25 / 12
 
 
-def _takes(found: money.Reach, rhythm: str) -> str:
+def _takes(found: money.TimeToSave) -> str:
     """How long in words: 30 fortnights, about 1 year and 2 months."""
-    text = f"{found.cycles} {_CYCLES[rhythm]}{'' if found.cycles == 1 else 's'}"
     if found.done_by is None:
-        return f"{text}, which is over 100 years"
-    months = round((found.done_by - found.start).days / 30.44)
-    if months < 2 or (rhythm == "monthly" and months < 12):
+        return f"over {money.LONGEST_YEARS} years"
+    text = f"{found.cycles} {_CYCLES[found.rhythm]}{'' if found.cycles == 1 else 's'}"
+    months = round((found.done_by - found.start).days / _DAYS_IN_A_MONTH)
+    if months < 2 or (found.rhythm == "monthly" and months < 12):
         return text
     years, rest = divmod(months, 12)
     parts = [
         f"{n} {unit}{'' if n == 1 else 's'}" for n, unit in ((years, "year"), (rest, "month")) if n
     ]
     return f"{text}, about {' and '.join(parts)}"
+
+
+def _paces(
+    session: Session, account: int, today: date, cents: int, past: tuple[money.FinishedCycle, ...]
+) -> tuple[list[Pace], list[str]]:
+    """How long the amount takes at each rate, and why a rate gives no answer."""
+    paces, missing = [], []
+    average = money.average_rate(session, account, today, past)
+    if average is None:
+        missing.append("No finished cycle can be used yet, so there is only the target to go by.")
+    rates: tuple[tuple[RateName, Fraction | None], ...] = (
+        ("savings target", money.target_rate(session, account, today)),
+        ("average of recent finished cycles", average),
+    )
+    for name, rate in rates:
+        if rate is None:
+            continue
+        if rate <= 0:
+            missing.append(f"At the {name}, nothing is being saved, so it is never reached.")
+            continue
+        found = money.time_to_save(session, account, today, cents, rate)
+        paces.append(
+            Pace(
+                rate=name,
+                saved_each_cycle=dollars(round(rate)),
+                takes=_takes(found),
+                done_by=found.done_by,
+            )
+        )
+    return paces, missing
 
 
 def goal_status(
@@ -532,69 +577,54 @@ def goal_status(
     amount: float | None,
     already_saved: float | None,
 ) -> GoalStatus:
-    now = _now(session, account, today)
-    shared = GoalStatus(as_of=now.as_of, today=today, missing=now.missing)
-    figures = now.figures
-    if figures is None or figures.start is None or figures.end is None:
-        return shared
-    assert figures.saved is not None and figures.target is not None
-    past = money.recent(session, account, figures.as_of)
-    # Only a break in this cycle's own rows makes what was saved uncertain.
-    missing = gaps(figures.gaps, figures.start, figures.as_of)
-    status = GoalStatus(
-        as_of=now.as_of,
-        today=today,
-        first_day=figures.start,
-        last_day=figures.end - DAY,
-        saved=dollars(figures.saved),
-        savings_target=dollars(figures.target),
-        still_to_save=dollars(figures.target - figures.saved)
-        if figures.saved < figures.target
-        else None,
-        recent_finished_cycles=tuple(
+    found = cycle(session, account, "current", today)
+    plan = money.plan(session, account, today)
+    if plan is None:
+        return GoalStatus(as_of=found.as_of, today=today, missing=(NO_BUDGET,))
+    saved = None
+    if found.through:
+        saved = money.saved(session, account, found.start, found.through)
+        missing = gaps(found.gaps, found.start, found.through)
+    else:
+        missing = ["Budgie has no data for this cycle yet."]
+    past = money.finished(session, account, found.as_of, today)
+    kept = []
+    for each in past:
+        first, last = each.cycle.start, each.cycle.end - DAY
+        if each.saved is None:
+            missing.append(
+                f"Not every transaction is in for {days(first, last)}, so that cycle is left out."
+            )
+            continue
+        kept.append(
             PastCycle(
-                first_day=each.start,
-                last_day=each.end - DAY,
+                first_day=first,
+                last_day=last,
                 saved=dollars(each.saved),
                 target=dollars(each.target),
                 target_met=each.saved >= each.target,
             )
-            for each in past
-        ),
-    )
-    if amount is None:
-        return status.model_copy(update={"missing": tuple(missing)})
-
-    wanted, have = _cents(amount) or 0, _cents(already_saved) or 0
-    following = money.plan(session, account, figures.end)
-    assert following
-    paces = []
-    rates: list[tuple[Literal["savings target", "average of recent finished cycles"], int]] = [
-        ("savings target", following.target)
-    ]
-    if past:
-        average = round(sum(each.saved for each in past) / len(past))
-        rates.append(("average of recent finished cycles", average))
-    else:
-        missing.append("No cycle has finished yet, so there is only the target to go by.")
-    for name, rate in rates:
-        if wanted <= have:
-            break
-        if rate <= 0:
-            missing.append(f"At the {name}, nothing is being saved, so it is never reached.")
-            continue
-        found = money.reach(session, account, figures.as_of, wanted - have, rate)
-        paces.append(
-            Pace(
-                rate=name,
-                saved_each_cycle=dollars(rate),
-                takes=_takes(found, following.cycle.settings.rhythm),
-                done_by=found.done_by,
-            )
         )
+    status = GoalStatus(
+        as_of=found.as_of,
+        today=today,
+        missing=tuple(missing),
+        first_day=found.start,
+        last_day=found.end - DAY,
+        saved=None if saved is None else dollars(saved),
+        savings_target=dollars(plan.target),
+        still_to_save=None if saved is None else _still_to_save(saved, plan.target),
+        recent_finished_cycles=tuple(kept),
+    )
+    wanted, have = _cents(amount), _cents(already_saved) or 0
+    if wanted is None:
+        return status
+    paces, unknown = (
+        _paces(session, account, today, wanted - have, past) if wanted > have else ([], [])
+    )
     return status.model_copy(
         update={
-            "missing": tuple(missing),
+            "missing": (*missing, *unknown),
             "amount": dollars(wanted),
             "already_saved": dollars(have) if have else None,
             "amount_to_save": dollars(max(0, wanted - have)),
@@ -606,13 +636,15 @@ def goal_status(
 
 
 def balance(session: Session, account: int, today: date, until: date | None) -> BalanceProjection:
+    _not_past(until, today)
     now = _now(session, account, today)
     shared = BalanceProjection(as_of=now.as_of, today=today, missing=now.missing)
-    if now.figures is None:
+    if now.figures is None or now.outdated:
         return shared
     cash, payday = now.figures.projection, now.figures.next_payday
-    if cash is None:
+    if cash is None or payday is None:
         return shared
+    other_day = (f"Budgie can only work this out for just before the next payday, {day(payday)}.",)
     plan = money.plan(session, account, now.figures.as_of)
     assert plan
     names = money.line_names(session, account, plan)
@@ -622,9 +654,9 @@ def balance(session: Session, account: int, today: date, until: date | None) -> 
     return BalanceProjection(
         as_of=now.as_of,
         today=today,
-        missing=(*now.missing, *_past_payday(until, payday, today)),
+        missing=(*now.missing, *(other_day if until and until != payday else ())),
         until_payday=payday,
-        balance_now=dollars(cash.closing),
+        last_known_balance=dollars(cash.closing),
         bills_still_to_come=dollars(cash.charges),
         still_to_save=dollars(cash.saving),
         day_to_day_spending_expected=dollars(cash.flexible),
@@ -639,48 +671,59 @@ def balance(session: Session, account: int, today: date, until: date | None) -> 
     )
 
 
-RecurringKind = Literal["income", "bill", "subscription"]
+# Missing rows further back than this say little about what is due next.
+_LATELY = DAY * 90
 
 
 def recurring_items(
-    session: Session, account: int, today: date, kind: RecurringKind | None
+    session: Session, account: int, today: date, kind: RecurringKind | None, limit: int
 ) -> RecurringItems:
     as_of = ledger.as_of(session, account, today)
     if as_of is None:
-        return RecurringItems(as_of=None, missing=("Budgie has no transactions yet.",))
-    counted, others = [], []
+        return RecurringItems(as_of=None, today=today, missing=("Budgie has no transactions yet.",))
+    regular: list[RecurringItem] = []
+    stopped: list[RecurringItem] = []
+    unsure: list[RecurringItem] = []
     a_year = 0
     report = recurring.detect(session, account, as_of)
     for item in sorted(report.items, key=lambda i: (i.next_due, i.name)):
+        # The code says "commitment" for what people call a bill.
         named: RecurringKind = "bill" if item.kind == "commitment" else item.kind
         if kind and named != kind:
             continue
+        missed = item.missed_in_a_row
         waiting = item.next_due <= as_of
-        sure = item.confirmed and not item.needs_review
         row = RecurringItem(
             name=item.name,
             kind=named,
             how_often=item.rhythm,
             usual_amount=dollars(item.amount),
             last_paid=item.last,
-            next_due=None if waiting else item.next_due,
-            due_but_not_seen_yet=item.next_due if waiting else None,
+            next_due=None if waiting or missed > 1 else item.next_due,
+            due_but_not_seen_yet=item.next_due if waiting and missed <= 1 else None,
             new_price=None if item.new_price is None else dollars(item.new_price),
-            confirmed=sure,
+            missed_in_a_row=missed or None,
+            confirmed=item.accepted,
         )
         # A subscription is one whether or not it was confirmed. A weekly coffee is no bill.
-        if sure or (named == "subscription" and not item.needs_review):
-            counted.append(row)
-            if named != "income":
-                a_year += item.amount * PER_YEAR[item.rhythm]
+        if not item.accepted and (named != "subscription" or item.needs_review):
+            unsure.append(row)
+        elif missed > 1:
+            stopped.append(row)
         else:
-            others.append(row)
+            regular.append(row)
+            a_year += item.a_year if named != "income" else 0
+
+    def cut(rows: list[RecurringItem]) -> RecurringList:
+        return RecurringList(count=len(rows), items=tuple(rows[:limit]))
+
     return RecurringItems(
         as_of=as_of,
-        missing=tuple(gaps(report.gaps, as_of - DAY * 90, as_of)),
-        count=len(counted),
-        items=tuple(counted),
+        today=today,
+        missing=tuple(gaps(report.gaps, as_of - _LATELY, as_of)),
+        regular=cut(regular),
         total_a_month=dollars(round(a_year / 12)) if a_year else None,
         total_a_year=dollars(a_year) if a_year else None,
-        looks_regular_but_not_confirmed=tuple(others),
+        may_have_stopped=cut(stopped) if stopped else None,
+        looks_regular_but_not_confirmed=cut(unsure) if unsure else None,
     )

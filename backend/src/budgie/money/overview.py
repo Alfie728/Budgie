@@ -185,11 +185,7 @@ def overview(session: Session, account_id: int, as_of: date) -> Overview:
         return Overview(
             as_of=as_of, last_posted=report.last_posted, gaps=report.gaps, missing=("plan",)
         )
-    payers = {
-        i.merchant_id: i
-        for i in report.items
-        if i.confirmed and not i.needs_review and i.kind == "income"
-    }
+    payers = {i.merchant_id: i for i in report.items if i.accepted and i.kind == "income"}
     primary = payers.get(current.cycle.settings.primary or -1)
     cycle = current.cycle
     # A monthly receipt can fund several short cycles. Include the prior

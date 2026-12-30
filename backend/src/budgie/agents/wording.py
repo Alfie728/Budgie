@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import JsonValue
 
-from .periods import days
+from .periods import day, days
 
 # Each lookup: the progress line while it runs, and what it is about afterwards.
 _WORDS = {
@@ -68,6 +68,9 @@ def _when(found: dict[str, JsonValue]) -> str:
     last = found.get("figures_through") or found.get("last_day")
     if isinstance(first, str) and isinstance(last, str):
         return days(date.fromisoformat(first), date.fromisoformat(last))
+    payday = found.get("until_payday")
+    if "expected_balance" in found and isinstance(payday, str):
+        return day(date.fromisoformat(payday))
     today = found.get("today")
     return "today" if today else ""
 
@@ -99,11 +102,14 @@ def _figure(tool: str, found: dict[str, JsonValue]) -> str:
             return f"{found['safe_to_spend']} safe to spend"
     if tool == "check_affordability" and found.get("affordable"):
         if found["affordable"] == "no":
+            if over := found.get("already_overspent_by"):
+                return f"{found['amount']} does not fit, already overspent by {over}"
             return f"{found['amount']} is {found['short_by']} too much"
         warned = ", but the bank balance may fall short" if found.get("warning") else ""
         return f"{found['amount']} fits, with {found['left_after']} left{warned}"
-    if tool == "get_goal_status" and found.get("saved"):
-        saved = f"{found['saved']} saved of a {found['savings_target']} target"
+    if tool == "get_goal_status" and found.get("savings_target"):
+        target = f"{found['savings_target']} target"
+        saved = f"{found['saved']} saved of a {target}" if found.get("saved") else target
         paces = found.get("how_long")
         for pace in paces if isinstance(paces, list) else []:
             if isinstance(pace, dict):
@@ -118,6 +124,7 @@ def _figure(tool: str, found: dict[str, JsonValue]) -> str:
         return f"{found['expected_balance']} expected{under}"
     if tool == "list_recurring":
         total = found.get("total_a_month")
-        listed = f"{found.get('count', 0)} found"
+        regular = found.get("regular")
+        listed = f"{regular['count'] if isinstance(regular, dict) else 0} found"
         return f"{listed}, about {total} a month" if total else listed
     return ""

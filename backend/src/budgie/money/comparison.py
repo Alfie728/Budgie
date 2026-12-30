@@ -93,12 +93,7 @@ def comparisons(
             planned = 0
             matched: set[int] = set()
             for item in report.items:
-                if (
-                    not item.confirmed
-                    or item.needs_review
-                    or not item.category
-                    or categories.get(item.category) != slug
-                ):
+                if not item.accepted or not item.category or categories.get(item.category) != slug:
                     continue
                 for due in item.dates(start, cycle.end):
                     planned += item.amount
