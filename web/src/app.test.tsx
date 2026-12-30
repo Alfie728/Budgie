@@ -788,6 +788,32 @@ describe("asking a question", () => {
     expect(screen.getByText("The answer is ready.")).toHaveRole("status");
   });
 
+  it("shows each question once when the next is asked before the thread has reloaded", async () => {
+    open("/t/2026-11-20");
+    await userEvent.type(await box(), "And now?{Enter}");
+    delete replies["/api/threads/2026-11-20"];
+    incoming.send(done("First."));
+    incoming.end();
+    expect(await screen.findByText("First.")).toBeVisible();
+    incoming = stream();
+    await userEvent.type(await box(), "And then?{Enter}");
+    incoming.send({ ...done("Second."), id: "ti_11" } as StreamEvent);
+    incoming.end();
+    expect(await screen.findByText("Second.")).toBeVisible();
+    saved(
+      ...thread.items,
+      question("ti_8", "And now?"),
+      reply("ti_9", "First.", "answered"),
+      question("ti_10", "And then?"),
+      reply("ti_11", "Second, reloaded.", "answered"),
+    );
+    // Coming back to the page loads the thread again.
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("Second, reloaded.")).toBeVisible();
+    expect(screen.getAllByText("And now?")).toHaveLength(1);
+    expect(screen.getAllByText("And then?")).toHaveLength(1);
+  });
+
   it("replaces the first try with the second", async () => {
     open("/t/2026-11-20");
     await userEvent.type(await box(), "And now?{Enter}");

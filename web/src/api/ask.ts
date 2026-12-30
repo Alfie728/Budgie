@@ -77,10 +77,12 @@ export function useAsking() {
     busy.current.add(thread);
     const { queryKey } = threadQuery(thread);
     const before = queries.getQueryData(queryKey)?.items ?? [];
+    // The next question can be asked before the thread has reloaded with this one's real id.
+    const id = `asked-${before.length}`;
     const asked: ThreadItem[] =
       text === null
         ? before
-        : [...before, { id: "asked", as_of: null, content: { kind: "question", text } }];
+        : [...before, { id, as_of: null, content: { kind: "question", text } }];
     const keep = (items: ThreadItem[]) =>
       queries.setQueryData(queryKey, (now) => now && { ...now, items });
     change(thread, () => ({
