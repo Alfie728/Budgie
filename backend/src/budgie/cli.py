@@ -166,6 +166,8 @@ def _demo(engine: Engine, settings: config.Settings, persona: Rhythm, *, reset: 
             )
     if reset:
         with engine.begin() as connection:
+            # The chat remembers threads by date, so it goes with them.
+            connection.execute(text("DROP SCHEMA IF EXISTS chat CASCADE"))
             connection.execute(text("DROP SCHEMA public CASCADE"))
             connection.execute(text("CREATE SCHEMA public"))
         db.migrate(engine)

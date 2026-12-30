@@ -12,7 +12,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from budgie import accounts, categorise, cycles, ledger, threads
+from budgie import accounts, categorise, cycles, ledger, money, threads
 
 from . import panel, shapes
 from .events import StreamEvent
@@ -108,7 +108,7 @@ def _start(cycle: str) -> date | None:
 def get_overview(cycle: str, session: Db, account: Account, today: Today) -> shapes.Overview:
     try:
         return panel.overview(session, account, _start(cycle), today)
-    except panel.UnknownPeriod:
+    except money.UnknownPeriod:
         raise HTTPException(404, "There is no cycle with that address.") from None
 
 
@@ -118,7 +118,7 @@ def get_transactions(
 ) -> shapes.Transactions:
     try:
         return panel.transactions(session, account, _start(cycle), today)
-    except panel.UnknownPeriod:
+    except money.UnknownPeriod:
         raise HTTPException(404, "There is no cycle with that address.") from None
 
 

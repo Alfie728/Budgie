@@ -12,12 +12,17 @@ new database (decision 103).
 """
 
 from pathlib import Path
+from typing import Any
 
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Connection, Engine, MetaData, create_engine
+from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg import Connection as PgConnection
+from psycopg.rows import DictRow, dict_row
+from psycopg_pool import ConnectionPool
+from sqlalchemy import Connection, Engine, MetaData, create_engine, make_url
 from sqlalchemy.orm import DeclarativeBase
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
@@ -56,6 +61,39 @@ def name(engine: Engine) -> str:
     return str(options.get("dbname") or options.get("user") or "")
 
 
+def checkpoints(url: str) -> PostgresSaver:
+    """The chat's memory, on its own small pool. Nothing connects until it is used.
+
+    LangGraph manages its own tables in the `chat` schema and needs its own
+    connections, because it saves each step of an answer as it happens.
+    """
+    return PostgresSaver(
+        ConnectionPool(
+            make_url(url).set(drivername="postgresql").render_as_string(hide_password=False),
+            kwargs=_CHAT_CONNECTION,
+            min_size=0,
+            max_size=4,
+            connection_class=PgConnection[DictRow],
+            check=_answers,
+            open=True,
+        )
+    )
+
+
+# What LangGraph's Postgres memory asks for, and the schema its tables live in.
+_CHAT_CONNECTION: dict[str, Any] = {
+    "autocommit": True,
+    "prepare_threshold": 0,
+    "row_factory": dict_row,
+    "options": "-c search_path=chat",
+}
+
+
+def _answers(connection: PgConnection[DictRow]) -> None:
+    """Raise if the connection has gone, so that the pool replaces it."""
+    connection.execute("")
+
+
 def migrate(engine: Engine) -> list[str]:
     """Run every migration not yet applied. Returns the revisions it ran, in order."""
     with engine.begin() as connection:
@@ -63,9 +101,21 @@ def migrate(engine: Engine) -> list[str]:
         before = MigrationContext.configure(connection).get_current_heads()
         command.upgrade(config, "head")
         after = MigrationContext.configure(connection).get_current_heads()
+    # LangGraph's own migrations, which cannot run inside a transaction.
+    memory = checkpoints(engine.url.render_as_string(hide_password=False))
+    try:
+        memory.setup()
+    finally:
+        close(memory)
     scripts = ScriptDirectory.from_config(config)
     ran = scripts.iterate_revisions(after, before or "base")
     return [script.revision for script in reversed(list(ran)) if script.revision not in before]
+
+
+def close(memory: PostgresSaver) -> None:
+    """Give back the connections `checkpoints` opened."""
+    if isinstance(memory.conn, ConnectionPool):
+        memory.conn.close()
 
 
 def _alembic_config(connection: Connection) -> Config:

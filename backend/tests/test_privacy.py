@@ -1,6 +1,7 @@
 """Which numbers are hidden before anything is sent. Every number here is invented."""
 
 import pytest
+from pydantic import JsonValue
 
 from budgie.privacy import HIDDEN, mask, mask_all
 
@@ -49,7 +50,7 @@ def test_amounts_dates_names_and_addresses_stay(text: str) -> None:
 
 
 def test_every_text_inside_a_result_is_covered() -> None:
-    result = {"rows": [{"memo": "to 123-456", "amount": "$12.00"}], "count": 123456}
+    result: JsonValue = {"rows": [{"memo": "to 123-456", "amount": "$12.00"}], "count": 123456}
     assert mask_all(result) == {
         "rows": [{"memo": f"to {HIDDEN}", "amount": "$12.00"}],
         "count": 123456,

@@ -18,6 +18,8 @@ class Step(Model):
     inputs: dict[str, JsonValue]
     result: JsonValue = None
     ended: Literal["ok", "repeat", "failed", "limit"]
+    # The line under "How I worked this out", written by code when the step ended.
+    words: str = ""
 
 
 class Usage(Model):

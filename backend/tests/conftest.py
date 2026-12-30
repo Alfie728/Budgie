@@ -8,6 +8,7 @@ test file gets its own copy, dropped afterwards, and each test a new account.
 
 import hashlib
 from collections.abc import Iterator
+from importlib.metadata import version
 from pathlib import Path
 
 import psycopg
@@ -104,7 +105,8 @@ def old_sql_database_url(server_url: str) -> Iterator[str]:
 
 
 def _migrations_hash() -> str:
-    digest = hashlib.sha256()
+    # The chat's own tables come from its library, so a new version rebuilds them.
+    digest = hashlib.sha256(version("langgraph-checkpoint-postgres").encode())
     for path in sorted(db.MIGRATIONS_DIR.rglob("*.py")):
         digest.update(path.relative_to(db.MIGRATIONS_DIR).as_posix().encode())
         digest.update(path.read_bytes())

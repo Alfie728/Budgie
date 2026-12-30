@@ -5,6 +5,7 @@ so Claude, the chat's memory and LangSmith all hold the same hidden version.
 """
 
 import re
+from collections.abc import Mapping
 
 from pydantic import JsonValue
 
@@ -41,6 +42,11 @@ def mask(text: str) -> str:
         return found["keep"] or (found["label"] or "") + HIDDEN
 
     return _NUMBER.sub(hide, text)
+
+
+def mask_inputs(inputs: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """The same for what a lookup was given."""
+    return {key: mask_all(each) for key, each in inputs.items()}
 
 
 def mask_all(value: JsonValue) -> JsonValue:
