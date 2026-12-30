@@ -442,12 +442,12 @@ Rules for every tool:
 | | `get_spending` | period, group by (category, merchant, budget line, week, weekday), filters, optional comparison period | Total, count and the top groups, each with its change |
 | | `find_transactions` | period, filters, limit | Up to 20 rows: date, merchant, amount, category |
 | | `set_category` ✎ | merchant or one transaction, category | Saved |
-| Subscriptions | `list_recurring` | kind, status | Name, rhythm, usual amount, last and next charge, any price change, cancel status |
+| Subscriptions | `list_recurring` | kind | Name, rhythm, usual amount, last and next charge, any price change, and the total a month and a year. Cancel status comes with `set_cancel_intent` |
 | | `set_cancel_intent` ✎ | recurring item, to cancel or keep | Saved |
 | Savings | `get_safe_to_spend` | nothing | The figure, payday, and how it was worked out |
 | | `check_affordability` | amount, optional date | Yes or no, what is left after, the effect on the goal |
-| | `get_goal_status` | nothing | Long-term and short-term goal: target, saved, pace |
-| | `project_balance` | until payday or a date | Projected balance, buffer, any shortfall |
+| | `get_goal_status` | optional amount, already saved | Saved against target, now and in recent cycles. With an amount, how long it takes at each rate (decision 172). Long-term and short-term goals come later |
+| | `project_balance` | optional date | Projected balance on payday, buffer, any shortfall. A date after payday is answered as far as payday (decision 172) |
 | | `what_if` | a list of changes, number of cycles | Saving per cycle, new goal date, change in safe-to-spend |
 | | `set_budget_amount` ✎ | budget line, amount | Saved, from the next cycle |
 | | `set_goal` ✎ | long-term or short-term, its fields | Saved |
@@ -1512,7 +1512,7 @@ Only Claude can judge whether it has *enough*. Code cannot, so the `questions` d
 |---|---|
 | `get_cycle_overview`, `get_spending`, `find_transactions`, `get_safe_to_spend` | `check_affordability`, `get_goal_status`, `project_balance`, `list_recurring` |
 
-`get_spending` can also filter by merchant type, so "how much on bubble tea?" works before habits exist. It does not group by weekday until Milestone 5. `check_affordability` repeats the amount it was given, so a misread amount is visible. A result also says what is missing, such as a confirmed budget.
+`get_spending` can also filter by merchant type, so "how much on bubble tea?" works before habits exist. It does not group by weekday until Milestone 5. `check_affordability` repeats the amount it was given, so a misread amount is visible. A result also says what is missing, such as a confirmed budget. `get_goal_status` takes an amount, so "how long to save $30,000?" is worked out by code (decision 172).
 
 **What Claude remembers (decision 154).**
 
@@ -1865,6 +1865,7 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 169. **The tenth lookup's result tells Claude it was the last.** This fills in decision 153. Lookups past ten that were asked for in the same breath are not run and are saved as `limit`. Any later request ends the turn, and its lookups are saved the same way. *Alternatives:* refuse the eleventh and let Claude carry on. *Why:* Claude gets one clear chance to answer, and the steps show what was left out.
 170. **Six digits or more in a row are hidden, however they are spaced, unless they are a dollar amount, a date or two years.** This fills in decision 155. Shorter numbers are hidden when they follow a word such as "account" or "card", or a card's crosses, as in "xx1234". The question is masked before it is saved. A merchant type that Claude proposes with such a number in it is refused. *Alternatives:* match only the exact shapes of a BSB, an account and a card. *Why:* banks and people space these numbers in many ways. The cost is that a long receipt or phone number is hidden too, so asking about one finds nothing.
 171. **A number typed without a dollar sign counts as an amount, unless it is a date, a year, a share or a length of time.** This narrows decision 150. "Can I afford 180?" lets the answer say $180. "The last 30 days of 2026" does not let it say $30. The check also reads "43" in "$42 and 43", "43$" and "2k" as amounts. *Alternatives:* accept only numbers with a dollar sign; accept every number typed. *Why:* people leave the dollar sign out, and a year or a number of days would otherwise let through a figure nobody looked up. A count such as "3 coffees" still counts as $3.
+172. **`get_goal_status` takes an amount, and answers at two rates.** This adds to decision 151. With an amount, such as a $30,000 car, code works out how many cycles it takes and the date. It does so at the savings target, and at the average of up to three recent finished cycles. The answer names the rate it uses. The count starts from the next cycle, with no interest, from nothing unless the person says what they already have. `check_affordability` and `project_balance` reach only as far as the next payday, and say so when asked about a later date. The figure check lets "$30k" through when it is exactly an allowed amount. *Alternatives:* a ninth tool; only the target rate; wait for `what_if`. *Why:* Claude does no sums, so without this it could only tell the person to do the division. Someone who saves more or less than their target would get a wrong date from the target alone.
 
 ## Open questions
 

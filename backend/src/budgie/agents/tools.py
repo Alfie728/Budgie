@@ -19,6 +19,8 @@ from . import lookups
 from .periods import resolve
 from .results import Result
 
+# A billion dollars. Anything larger is a slip.
+_MOST = 1e9
 _SPENDING = ", ".join(c.name for c in CATEGORIES if c.spending)
 
 
@@ -160,4 +162,74 @@ def build(engine: Engine) -> list[BaseTool]:
         whichever cycle the thread is for."""
         return read(runtime, lookups.safe_to_spend)
 
-    return [get_cycle_overview, get_spending, find_transactions, get_safe_to_spend]
+    @tool
+    def check_affordability(
+        runtime: Runtime,
+        amount: Annotated[float, Field(gt=0, le=_MOST, description="What it costs, in dollars")],
+        by: Annotated[
+            date | None, Field(description="The day it would be bought, when one was given")
+        ] = None,
+    ) -> str:
+        """Whether one purchase fits in what is safe to spend before the next payday, what would
+        be left, and whether the bank balance covers it. Use it for "can I afford a $180
+        jacket?". For something to save up for over months, use get_goal_status."""
+        return read(
+            runtime, lambda s, account, today: lookups.affordability(s, account, today, amount, by)
+        )
+
+    @tool
+    def get_goal_status(
+        runtime: Runtime,
+        amount: Annotated[
+            float | None,
+            Field(gt=0, le=_MOST, description="An amount to save up for, in dollars"),
+        ] = None,
+        already_saved: Annotated[
+            float | None,
+            Field(ge=0, le=_MOST, description="What the person said they already have towards it"),
+        ] = None,
+    ) -> str:
+        """What was saved this cycle and in recent ones, against the savings target. With an
+        amount, also how long it takes to save, at the target and at what was really saved
+        lately. Use it for "how is my saving going?" or "how long to save up for a $30,000
+        car?"."""
+        return read(
+            runtime,
+            lambda s, account, today: lookups.goal_status(s, account, today, amount, already_saved),
+        )
+
+    @tool
+    def project_balance(
+        runtime: Runtime,
+        until: Annotated[
+            date | None, Field(description="The day asked about, when one was given")
+        ] = None,
+    ) -> str:
+        """The bank balance expected just before the next payday, after the bills still to come,
+        the saving still to do and day-to-day spending, and any shortfall. Use it for "will I run
+        short before payday?"."""
+        return read(runtime, lambda s, account, today: lookups.balance(s, account, today, until))
+
+    @tool
+    def list_recurring(
+        runtime: Runtime,
+        kind: Annotated[
+            lookups.RecurringKind | None, Field(description="Only one kind, or all of them")
+        ] = None,
+    ) -> str:
+        """Regular bills, subscriptions and pay: how often, the usual amount, when each is next
+        due, and what the bills and subscriptions come to in a month and a year."""
+        return read(
+            runtime, lambda s, account, today: lookups.recurring_items(s, account, today, kind)
+        )
+
+    return [
+        get_cycle_overview,
+        get_spending,
+        find_transactions,
+        get_safe_to_spend,
+        check_affordability,
+        get_goal_status,
+        project_balance,
+        list_recurring,
+    ]

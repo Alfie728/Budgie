@@ -42,9 +42,9 @@ make types  # regenerate web/src/api/types.ts after changing the API
 
 ## Ask about your money
 
-Put an `ANTHROPIC_API_KEY` in `.env` and start the app again. The chat then takes questions such as "How much is safe to spend?" or "What did I spend on eating out?". Each question takes a few paid calls to Claude Sonnet 5.6.
+Put an `ANTHROPIC_API_KEY` in `.env` and start the app again. The chat then takes questions such as "Can I afford a $180 jacket?" or "What did I spend on eating out?". Each question takes a few paid calls to Claude Sonnet 5.6.
 
-- **Claude picks the lookups and code runs them.** There are four so far: the budget table, spending, transactions and safe to spend. They can only read. Postgres itself refuses a write.
+- **Claude picks the lookups and code runs them.** There are eight: the budget table, spending, transactions, safe to spend, whether a purchase fits, savings, the balance before payday, and regular bills and subscriptions. They can only read. Postgres itself refuses a write.
 - **Every dollar amount is checked before you see it.** It must come from a lookup made for that question, or from your own message. After two answers with a wrong amount, you see what was looked up in place of an answer. It cannot catch an amount written in words, such as "eighty dollars", or a real figure used for the wrong thing.
 - **"How I worked this out"** under each answer lists the lookups.
 - **A question is saved before its answer.** If Claude cannot be reached, or the connection drops, use "Try again".

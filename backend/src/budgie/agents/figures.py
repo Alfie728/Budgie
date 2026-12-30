@@ -30,7 +30,7 @@ _AMOUNT = re.compile(
     | (?<![\d.,])(?P<before>{_DIGITS}){_GAP}\$(?!{_GAP}\d)
     | (?<![\d.,])(?P<named>{_DIGITS}){_GAP}-?{_GAP}
       (?:(?P<named_scale>{_SCALE}){_GAP}-?{_GAP})?(?P<unit>dollars?|bucks?|aud|cents?|c)\b
-    | (?<![\d.,])(?P<short>{_DIGITS}){_GAP}(?:k|thousand|million|billion)\b
+    | (?<![\d.,])(?P<short>{_DIGITS}){_GAP}(?P<short_scale>k|thousand|million|billion)\b
     | (?<![\d.,])(?P<bare>\d[\d,]*\.\d\d)(?!\d|[.,]\d|{_GAP}(?:%|per\ ?cent))
     """,
     re.VERBOSE | re.IGNORECASE,
@@ -118,9 +118,13 @@ def wrong(text: str, allowed: Set[int]) -> list[str]:
         cents = _cents(written)
         if cents is not None and (match["unit"] or "").lower() in ("c", "cent", "cents"):
             cents = cents // 100 if cents % 100 == 0 else None
-        scaled = match["scale"] or match["named_scale"] or match["short"]
+        if scale := match["scale"] or match["named_scale"] or match["short_scale"]:
+            # "$30k" is right when it is exactly an allowed amount, and never when it is rounded.
+            whole = "," not in written and match["unit"] not in ("c", "cent", "cents")
+            exact = Decimal(written.replace(",", "")).scaleb(_THOUSANDS[scale.lower()] + 2)
+            cents = int(exact) if whole and exact == exact.to_integral_value() else None
         second = match["second"] and _cents(match["second"]) not in allowed
-        if scaled or second or cents not in allowed:
+        if second or cents not in allowed:
             found.append(" ".join(match[0].split()))
     return found
 

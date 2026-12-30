@@ -9,9 +9,10 @@ from langsmith import Client
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from budgie import accounts, ledger, money
+from budgie import accounts, config, ledger, money
 from budgie.agents import Chat, Tracing, Turn
 from budgie.agents.results import dollars
+from budgie.synth import demo
 from budgie.testing import Reply, ScriptedChat
 
 from .conftest import CURRENT, FINISHED, TODAY, Ask
@@ -164,6 +165,169 @@ def test_a_cycle_newer_than_the_data_says_so_and_never_shows_nothing_spent(look:
     assert "total" not in spent and "last updated 25 November 2026" in spent["missing"][0]
 
 
+# Purchases, savings, the balance and bills
+
+
+def test_a_purchase_is_checked_against_what_is_safe_to_spend(look: Any) -> None:
+    step = look("check_affordability", amount=180)
+    # 426.33 - 180.00 = 246.33
+    assert step.result["affordable"] == "yes" and step.result["amount"] == "$180.00"
+    assert step.result["left_after"] == "$246.33" and "warning" not in step.result
+    assert step.words.endswith("$180.00 fits, with $246.33 left.")
+    exact = look("check_affordability", amount=426.33).result
+    assert (exact["affordable"], exact["left_after"]) == ("yes", "$0.00")
+    over = look("check_affordability", amount=500)
+    assert over.result["affordable"] == "no" and over.result["short_by"] == "$73.67"
+    assert "left_after" not in over.result
+    assert over.words.endswith("$500.00 is $73.67 too much.")
+
+
+def test_the_jacket_leaves_what_the_design_says(engine: Engine, person: int) -> None:
+    with Session(engine) as session:
+        figures = money.overview(session, person, TODAY)
+    safe = figures.safe_to_spend
+    assert safe and figures.projection
+    figures = figures.model_copy(
+        update={"safe_to_spend": safe.model_copy(update={"remaining": 21240})}
+    )
+    verdict = money.afford(figures, 18000)
+    assert verdict and (verdict.fits, verdict.left, verdict.gap) == (True, 3240, 0)
+    # Without a projection the budget still answers, and the cash is left unchecked.
+    unchecked = money.afford(figures.model_copy(update={"projection": None}), 18000)
+    assert unchecked and (unchecked.fits, unchecked.gap) == (True, None)
+
+
+def test_a_purchase_in_budget_can_still_leave_too_little_cash(engine: Engine, person: int) -> None:
+    with Session(engine) as session:
+        figures = money.overview(session, person, TODAY)
+    cash = figures.projection
+    assert cash
+    # 347.06 expected, 295.00 to keep, so spending 52.06 past the day-to-day 410.63 is the edge.
+    for cents, gap in ((41063 + 5206, 0), (41063 + 5207, 1)):
+        verdict = money.afford(figures, cents)
+        assert verdict and verdict.gap == gap
+
+
+def test_a_date_after_payday_is_not_guessed_at(look: Any) -> None:
+    afford = look("check_affordability", amount=50, by="2027-01-15").result
+    assert "affordable" not in afford and "4 December 2026" in afford["missing"][0]
+    later = look("project_balance", until="2027-01-15").result
+    assert "4 December 2026" in later["missing"][0] and later["expected_balance"] == "$347.06"
+    assert look("check_affordability", amount=50, by="2026-11-20").ended == "failed"
+
+
+def test_saving_is_measured_over_this_cycle_and_recent_ones(look: Any) -> None:
+    step = look("get_goal_status")
+    result = step.result
+    assert (result["saved"], result["savings_target"]) == ("$1,200.00", "$1,000.00")
+    assert "still_to_save" not in result and "how_long" not in result
+    past = [(c["last_day"], c["saved"], c["target_met"]) for c in result["recent_finished_cycles"]]
+    assert past == [
+        ("2026-10-22", "$1,150.00", True),
+        ("2026-11-05", "$1,150.00", True),
+        ("2026-11-19", "$1,250.00", True),
+    ]
+    assert step.words.endswith("$1,200.00 saved of a $1,000.00 target.")
+
+
+def test_an_amount_to_save_for_is_timed_at_both_rates(look: Any) -> None:
+    result = look("get_goal_status", amount=30000).result
+    target, average = result["how_long"]
+    # 30 fortnights from 4 December 2026. 30,000 / 1,183.33 is 25.4, so 26.
+    assert target == {
+        "rate": "savings target",
+        "saved_each_cycle": "$1,000.00",
+        "takes": "30 fortnights, about 1 year and 2 months",
+        "done_by": "2028-01-27",
+    }
+    assert average["saved_each_cycle"] == "$1,183.33"
+    assert (average["takes"], average["done_by"]) == ("26 fortnights, about 1 year", "2027-12-02")
+    assert "starting from nothing" in result["assumes"]
+
+    begun = look("get_goal_status", amount=30000, already_saved=29500).result
+    assert begun["amount_to_save"] == "$500.00"
+    assert [p["takes"] for p in begun["how_long"]] == ["1 fortnight", "1 fortnight"]
+    assert begun["how_long"][0]["done_by"] == "2026-12-17"
+    there = look("get_goal_status", amount=100, already_saved=100).result
+    assert there["amount_to_save"] == "$0.00" and "how_long" not in there
+    never = look("get_goal_status", amount=1e9).result["how_long"][0]
+    assert never["takes"].endswith("over 100 years") and "done_by" not in never
+
+
+def test_the_balance_before_payday_shows_its_parts(look: Any) -> None:
+    step = look("project_balance")
+    result = step.result
+    # 772.64 - 14.95 - 0.00 - 410.63 = 347.06
+    assert result["balance_now"] == "$772.64" and result["bills_still_to_come"] == "$14.95"
+    assert result["day_to_day_spending_expected"] == "$410.63"
+    assert (result["still_to_save"], result["expected_balance"]) == ("$0.00", "$347.06")
+    assert "falls_short_by" not in result and "could_hold_back" not in result
+    assert step.words.endswith("$347.06 expected.")
+
+
+def test_regular_payments_are_listed_and_totalled(look: Any) -> None:
+    step = look("list_recurring")
+    result = step.result
+    items = {item["name"]: item for item in result["items"]}
+    assert items["Example Gym"] == {
+        "name": "Example Gym",
+        "kind": "bill",
+        "how_often": "weekly",
+        "usual_amount": "$14.95",
+        "last_paid": "2026-11-25",
+        "next_due": "2026-12-02",
+        "confirmed": True,
+    }
+    assert items["Example Cloud Storage"]["due_but_not_seen_yet"] == "2026-11-24"
+    # 26 x 780.00 + 52 x 14.95 + 12 x (4.49 + 16.99 + 13.99). Pay is not in it.
+    assert result["total_a_year"] == "$21,483.04" and result["total_a_month"] == "$1,790.25"
+    # A weekly coffee looks regular, but nobody said it is a bill.
+    assert "Example Cafe" not in items
+    assert "Example Cafe" in [i["name"] for i in result["looks_regular_but_not_confirmed"]]
+    assert step.words.endswith("6 found, about $1,790.25 a month.")
+
+    subscriptions = look("list_recurring", kind="subscription").result
+    assert {i["kind"] for i in subscriptions["items"]} == {"subscription"}
+    # 12 x 35.47
+    assert subscriptions["total_a_year"] == "$425.64"
+    assert "total_a_year" not in look("list_recurring", kind="income").result
+
+
+@pytest.fixture
+def short_of_cash(engine: Engine) -> int:
+    """Paid monthly, with $337.10 safe to spend and $200.00 too little in the bank."""
+    with Session(engine) as session:
+        with session.begin():
+            account = accounts.create(session)
+        demo.load(session, account, "monthly", TODAY, config.load({}))
+        session.commit()
+    return account
+
+
+def test_a_shortfall_is_said_with_what_could_wait(
+    engine: Engine, memory: Any, short_of_cash: int
+) -> None:
+    calls: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("project_balance", {}),
+        ("check_affordability", {"amount": 180}),
+        ("get_goal_status", {"amount": 5000}),
+    )
+    model = ScriptedChat(script=[Reply(calls=calls), Reply(text="Done.")])
+    turn = answer(Chat(engine, memory, model), short_of_cash, None, "Will I run short?")
+    results: list[Any] = [step.result for step in turn.steps]
+    balance, afford, goal = results
+    # 162.10 - 262.10 = -100.00, and 100.00 to keep.
+    assert (balance["expected_balance"], balance["falls_short_by"]) == ("-$100.00", "$200.00")
+    assert balance["could_hold_back"] == [
+        {"line": "Rideshare and taxi", "amount": "$72.10"},
+        {"line": "Shopping", "amount": "$127.90"},
+    ]
+    assert afford["affordable"] == "in_budget_but_cash_is_short"
+    assert afford["left_after"] == "$157.10" and "$200.00 below the buffer" in afford["warning"]
+    assert [p["takes"] for p in goal["how_long"]] == ["4 months"]
+    assert "only the target" in goal["missing"][0]
+
+
 # With no budget
 
 
@@ -189,16 +353,23 @@ def test_without_a_budget_spending_is_answered_and_budgets_point_to_setup(
         ("get_spending", {"group_by": "budget_line"}),
         ("get_cycle_overview", {}),
         ("get_safe_to_spend", {}),
+        ("check_affordability", {"amount": 180}),
+        ("get_goal_status", {"amount": 30000}),
+        ("project_balance", {}),
+        ("list_recurring", {}),
     )
     model = ScriptedChat(script=[Reply(calls=calls), Reply(text="You spent $42.50.")])
     turn = answer(Chat(engine, memory, model), newcomer, None, "What did I spend?")
     assert turn.outcome == "answered"
     results: list[Any] = [step.result for step in turn.steps]
-    spending, lines, overview, safe = results
+    spending, lines, overview, safe, afford, goal, balance, recurring = results
     assert spending["total"] == "$42.50" and "/t/setup" not in str(spending)
-    for result in (lines, overview, safe):
+    for result in (lines, overview, safe, afford, goal, balance):
         assert "/t/setup" in str(result)
     assert "safe_to_spend" not in safe
+    assert "affordable" not in afford and "how_long" not in goal
+    # Bills are found in the history, so they need no budget.
+    assert recurring["count"] == 0 and "missing" not in recurring
     assert "No budget is confirmed yet." in model.requests[0][-1].text
 
 
