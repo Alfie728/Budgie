@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from budgie import accounts, categorise, ledger, llm
+from budgie.privacy import HIDDEN
 
 FIXTURES = Path(__file__).parent / "fixtures"
 EXPORT = (FIXTURES / "netbank_12_rows.csv").read_bytes()
@@ -322,47 +323,39 @@ def test_a_concurrent_correction_wins_outside_the_call(
         categorise.run(session, account_id, model)
 
 
-@pytest.fixture(autouse=True)
-def installation(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUDGIE_OWNER_NAME", "Taylor Example")
-    monkeypatch.setenv("BUDGIE_OWNER_ADDRESS", "1 Mock Street")
-
-
-def test_private_fields_never_reach_the_tagger(
+def test_account_bsb_and_card_numbers_never_reach_the_tagger(
     session: Session, account_id: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Names and addresses may be sent, and nothing is withheld for them (decision 155)."""
     ledger.import_file(
         session,
         account_id,
         export(
-            "Transfer To Pat NetBank 12 3456 7890",
             "Transfer To Taylor Example NetBank dinner",
-            "Sample Cafe (1 MOCK STREET)",
             "Transfer To Pat NetBank BSB 123-456",
-            "Transfer To Pat 12345678 NetBank rent",
+            "Transfer To Kim NetBank 12 3456 7890",
             "Direct Debit 000001 Sample Music",
-            "Transfer To Pat rent",
-            "Transfer To Pat NetBank dinner",
+            "Sample Cafe (MOCK STREET)",
         ),
     )
-    monkeypatch.delenv("BUDGIE_OWNER_ADDRESS")
-    assert categorise.run(session, account_id, llm.Scripted([])).pending == 8
-    monkeypatch.setenv("BUDGIE_OWNER_ADDRESS", "1 Mock Street")
-    model = llm.Scripted(
-        [
-            (
-                [
-                    llm.Case(id=1, payee="Pat", direction="out", memo="dinner"),
-                    llm.Case(id=2, merchant="Sample Music"),
-                ],
-                {"answers": [answer(1, kind=None), answer(2)]},
-            )
-        ]
-    )
-    assert categorise.run(session, account_id, model).pending == 6
-    assert [c.model_dump(exclude_none=True) for c in model.requests[0].cases] == [
-        dict(id=1, payee="Pat", direction="out", memo="dinner"),
-        dict(id=2, merchant="Sample Music"),
+
+    class Reader:
+        def tag(self, request: llm.Request) -> object:
+            self.cases = [c.model_dump(exclude_none=True, exclude={"id"}) for c in request.cases]
+            return {
+                "answers": [
+                    answer(c.id, kind=None) if c.payee else answer(c.id) for c in request.cases
+                ]
+            }
+
+    reader = Reader()
+    assert categorise.run(session, account_id, reader).pending == 0
+    assert sorted(reader.cases, key=str) == [
+        {"merchant": "Sample Cafe", "location": "MOCK STREET"},
+        {"merchant": "Sample Music"},
+        {"payee": "Kim", "direction": "out", "memo": HIDDEN},
+        {"payee": "Pat", "direction": "out", "memo": f"BSB {HIDDEN}"},
+        {"payee": "Taylor Example", "direction": "out", "memo": "dinner"},
     ]
     monkeypatch.setenv("BUDGIE_PROFILE", "real")
     monkeypatch.setenv("BUDGIE_DATABASE_URL_REAL", "postgresql://example.invalid/unused")
@@ -546,19 +539,6 @@ def test_validation_never_prints_rejected_model_input(
     with pytest.raises(ValueError) as error:
         llm.Batch.model_validate({"answers": [answer(confidence="Invented Secret")]})
     assert "Invented" not in str(error.value)
-
-
-def test_identity_variants_stay_local(session: Session, account_id: int) -> None:
-    ledger.import_file(
-        session,
-        account_id,
-        export(
-            "Transfer To Example, Taylor NetBank rent",
-            "Transfer To Pat NetBank 1 Mock St",
-            "Transfer To Pat NetBank bsb: 000-000",
-        ),
-    )
-    assert categorise.run(session, account_id, llm.Scripted([])).pending == 3
 
 
 def test_failed_call_leaves_later_rows_unsent(session: Session, account_id: int) -> None:

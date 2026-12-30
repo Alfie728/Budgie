@@ -1,6 +1,7 @@
 """Build one request per batch and check the complete answer before any write."""
 
-from budgie import config, llm
+from budgie import llm
+from budgie.privacy import mask
 
 from .parse import Identity
 from .taxonomy_v1 import CATEGORIES
@@ -10,13 +11,13 @@ SPENDING = {c.slug for c in CATEGORIES if c.spending}
 
 
 def tag(
-    settings: config.Settings,
     tagger: llm.Tagger,
     cases: dict[str, Identity],
     types: list[llm.MerchantType],
 ) -> dict[str, llm.Answer]:
     inputs = []
-    for i, identity in enumerate(cases.values(), 1):
+    for i, original in enumerate(cases.values(), 1):
+        identity = _hidden(original)
         if identity.direction:
             inputs.append(
                 llm.Case(
@@ -27,7 +28,7 @@ def tag(
             inputs.append(llm.Case(id=i, merchant=identity.name, location=identity.location))
     request = llm.Request(cases=inputs, types=types)
     try:
-        by_id = _check(settings, request, tagger.tag(request))
+        by_id = _check(request, tagger.tag(request))
     except TimeoutError:
         raise llm.BatchFailure("timeout") from None
     except ValueError:
@@ -35,7 +36,18 @@ def tag(
     return {key: by_id[i] for i, key in enumerate(cases, 1)}
 
 
-def _check(settings: config.Settings, request: llm.Request, raw: object) -> dict[int, llm.Answer]:
+def _hidden(identity: Identity) -> Identity:
+    """What the tagger sees: no account, BSB or card number (decision 155)."""
+    return identity.model_copy(
+        update={
+            field: mask(text)
+            for field in ("name", "location", "memo")
+            if (text := getattr(identity, field))
+        }
+    )
+
+
+def _check(request: llm.Request, raw: object) -> dict[int, llm.Answer]:
     inputs = request.cases
     if isinstance(raw, llm.Reply):
         if failure := llm.stop_failure(raw.stop_reason):
@@ -59,7 +71,7 @@ def _check(settings: config.Settings, request: llm.Request, raw: object) -> dict
                 or len(slug) > 60
                 or not kind.definition.strip()
                 or len(kind.definition) > 200
-                or not llm.safe(settings, kind.name, kind.definition)
+                or any(mask(text) != text for text in (kind.name, kind.definition, slug))
                 or "\x00" in kind.name + kind.definition
                 or proposals.setdefault(slug, kind) != kind
             ):

@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import unicodedata
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
@@ -13,35 +12,10 @@ from pydantic import SecretStr, field_validator
 
 from budgie import config
 from budgie.model import Model
+from budgie.privacy import mask
 
 if TYPE_CHECKING:
     from langchain_core.messages import BaseMessage
-
-
-def _compact(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
-
-
-def safe(settings: config.Settings, *fields: str | None) -> bool:
-    """Fail closed when local identity checks are unavailable (decision 109)."""
-    if not settings.owner_name or not settings.owner_address:
-        return False
-    text = " ".join(field for field in fields if field)
-    compact = _compact(text)
-    name = settings.owner_name.get_secret_value()
-    address = settings.owner_address.get_secret_value()
-    if _compact(name) in compact or _compact(address) in compact:
-        return False
-    # Bank text can reverse a name, omit middle names or abbreviate a street type.
-    parts = name.split()
-    if len(parts) > 1 and all(_compact(part) in compact for part in (parts[0], parts[-1])):
-        return False
-    street = re.search(r"\b\d+[a-z]?\s+[a-z]+", address, re.I)
-    if street and _compact(street[0]) in compact:
-        return False
-    return sum(c.isdigit() for c in compact) < 6 and not re.search(
-        r"\b(?:bsb|acct|account|card|a/c|ref(?:erence)?)\b|[$@]", text, re.I
-    )
 
 
 class Case(Model):
@@ -150,7 +124,7 @@ class Job(Model):
 
 
 TAGGING = Job(model="claude-haiku-5-5")
-CHAT = Job(model="claude-sonnet-5-5")
+CHAT = Job(model="claude-sonnet-5-6")
 # Evals only. Medium is the model's default effort, set here so a change shows in the version.
 JUDGE = Job(model="claude-opus-5-5", effort="medium", timeout=120.0)
 JEV = "jev-1.16.0"  # TypeSafe's model. Synthetic data only (decision 134).
@@ -194,6 +168,11 @@ def _prompt(request: Request) -> tuple[str, list[dict[str, str]]]:
         }
     ]
     return system, messages
+
+
+def _masked(*fields: str | None) -> bool:
+    """Whether every number that must not be sent is already hidden (decision 155)."""
+    return all(field is None or mask(field) == field for field in fields)
 
 
 def request_digest(request: Request, *, job: Job = TAGGING) -> str:
@@ -308,11 +287,10 @@ class Live:
         if (
             not 1 <= len(request.cases) <= 25
             or any(
-                case.id != i
-                or not safe(self.settings, case.merchant, case.location, case.payee, case.memo)
+                case.id != i or not _masked(case.merchant, case.location, case.payee, case.memo)
                 for i, case in enumerate(request.cases, 1)
             )
-            or any(not safe(self.settings, t.slug, t.name, t.definition) for t in request.types)
+            or any(not _masked(t.slug, t.name, t.definition) for t in request.types)
         ):
             raise ValueError("Unchecked tagging request")
 

@@ -23,13 +23,10 @@ TODAY = date(2026, 11, 25)
 @pytest.fixture(scope="module")
 def linked_item(engine: Engine) -> str:
     """The demo person, with enough messages that the linked one starts off the screen."""
-    settings = config.load(
-        {"BUDGIE_OWNER_NAME": "Robin Example", "BUDGIE_OWNER_ADDRESS": "12 Sample Parade"}
-    )
     with Session(engine) as session:
         with session.begin():
             account = accounts.the_account(session)
-        demo.load(session, account, "fortnightly", TODAY, settings)
+        demo.load(session, account, "fortnightly", TODAY, config.load({}))
         start = date(2026, 11, 6)
         saved = [
             threads.append(

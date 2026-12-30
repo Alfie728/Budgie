@@ -14,7 +14,6 @@ from pathlib import Path
 
 import uvicorn
 from psycopg.errors import UndefinedColumn, UndefinedTable
-from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import ArgumentError, OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -170,13 +169,6 @@ def _demo(engine: Engine, settings: config.Settings, persona: Rhythm, *, reset: 
             connection.execute(text("DROP SCHEMA public CASCADE"))
             connection.execute(text("CREATE SCHEMA public"))
         db.migrate(engine)
-    # An invented name and address, which tagging needs before it accepts a payee.
-    settings = settings.model_copy(
-        update={
-            "owner_name": SecretStr("Robin Example"),
-            "owner_address": SecretStr("12 Sample Parade"),
-        }
-    )
     with Session(engine) as session:
         with session.begin():
             account_id = accounts.the_account(session)

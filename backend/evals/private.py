@@ -200,7 +200,6 @@ class Mark(Model):
 
 
 def _tag(
-    settings: config.Settings,
     tagger: llm.Tagger,
     cases: dict[str, Identity],
     types: list[llm.MerchantType],
@@ -209,7 +208,7 @@ def _tag(
     failure: llm.Failure = "provider"
     for _ in range(2):
         try:
-            return tag(settings, tagger, cases, types)
+            return tag(tagger, cases, types)
         except llm.BatchFailure as error:
             failure = error.kind
             if failure not in TRANSPORT:
@@ -226,9 +225,7 @@ def measure(settings: config.Settings, cases: Sequence[Labelled], tagger: llm.Ta
     for trial in range(1, TRIALS + 1):
         types = {s: llm.MerchantType(slug=s, name=n, definition=d) for s, n, d in sorted(TYPES)}
         for batch in batched(ordered, CALL_SIZE, strict=False):
-            result = _tag(
-                settings, tagger, {c.case: c.identity for c in batch}, list(types.values())
-            )
+            result = _tag(tagger, {c.case: c.identity for c in batch}, list(types.values()))
             for c in batch:
                 answer = None if isinstance(result, str) else result[c.case]
                 right = answer is not None and answer.category in c.accepted
@@ -286,26 +283,17 @@ def _percent(text: str) -> int:
 
 
 def _run(settings: config.Settings, folder: Path, mark: Mark | None, live: bool) -> int:
-    if not settings.owner_name or not settings.owner_address:
-        raise PrivateError("Set BUDGIE_OWNER_NAME and BUDGIE_OWNER_ADDRESS for the checks.")
     version = matching_baseline()
     source = folder / "labels.csv"
     cases = labelled(source)
-    safe = [
-        c
-        for c in cases
-        if llm.safe(settings, c.identity.name, c.identity.location, c.identity.memo)
-    ]
-    if not safe:
-        raise PrivateError("No case passed the identity checks.")
-    calls = TRIALS * -(-len(safe) // CALL_SIZE)
-    print(f"{len(safe)} cases, {len(cases) - len(safe)} kept local, {calls} calls.")
+    calls = TRIALS * -(-len(cases) // CALL_SIZE)
+    print(f"{len(cases)} cases, {calls} calls.")
     if not live:
         print("Nothing was sent. Add --live, --right and --unreviewed to run it.")
         return 0
     if mark is None:
         raise PrivateError("Set the pass mark with --right and --unreviewed.")
-    reads = measure(settings, safe, llm.Live(settings, upload=False, private=True))
+    reads = measure(settings, cases, llm.Live(settings, upload=False, private=True))
     verdict = passed(reads, mark)
     record = {
         "verdict": "pass" if verdict else "fail",

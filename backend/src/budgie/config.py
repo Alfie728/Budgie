@@ -49,8 +49,6 @@ class Settings(BaseSettings):
     langsmith_key: SecretStr | None = Field(None, validation_alias="LANGSMITH_API_KEY")
     typesafe_key: SecretStr | None = Field(None, validation_alias="TYPESAFE_API_KEY")
     up_key: SecretStr | None = Field(None, validation_alias="UP_API_KEY")
-    owner_name: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_NAME")
-    owner_address: SecretStr | None = Field(None, validation_alias="BUDGIE_OWNER_ADDRESS")
     profile: Profile = Field("synthetic", validation_alias="BUDGIE_PROFILE")
     # The chosen date, on the synthetic profile only (decision 145).
     as_of: date | None = Field(None, strict=False, validation_alias="BUDGIE_AS_OF")

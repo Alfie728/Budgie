@@ -16,8 +16,6 @@ SINCE = datetime(2026, 3, 2, tzinfo=UTC)
 REAL = {
     "BUDGIE_PROFILE": "real",
     "BUDGIE_DATABASE_URL_REAL": "postgresql://example.invalid/unused",
-    "BUDGIE_OWNER_NAME": "Robin Example",
-    "BUDGIE_OWNER_ADDRESS": "12 Sample Parade",
     "ANTHROPIC_API_KEY": "dummy",
     "BUDGIE_REVIEW_CUTOFF": "0.5",
 }
@@ -169,7 +167,7 @@ def test_run_is_dry_without_live_and_reports_only_pass_or_fail(
     fake = Fake()
     monkeypatch.setattr(llm.Live, "tag", lambda self, request: fake.tag(request))
     assert private.main(["run", "--folder", str(folder)]) == 0
-    assert "5 cases, 0 kept local, 3 calls" in capsys.readouterr().out and not fake.requests
+    assert "5 cases, 3 calls" in capsys.readouterr().out and not fake.requests
     assert private.main(["run", "--folder", str(folder), "--live"]) == 1
     assert "pass mark" in capsys.readouterr().err and not fake.requests
 
@@ -180,15 +178,6 @@ def test_run_is_dry_without_live_and_reports_only_pass_or_fail(
     (result,) = folder.glob("result-*.json")
     assert result.stat().st_mode & 0o077 == 0
     assert json.loads(result.read_text())["mark"]["right_percent"] == 80
-
-
-def test_cases_naming_the_owner_stay_local(
-    folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("BUDGIE_OWNER_NAME", "Jo Sample")
-    write_labels(folder)
-    assert private.main(["run", "--folder", str(folder)]) == 0
-    assert "2 cases, 3 kept local" in capsys.readouterr().out
 
 
 def test_sheet_never_overwrites_labels(folder: Path) -> None:

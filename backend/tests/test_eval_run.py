@@ -8,12 +8,6 @@ from evals.dataset import build
 from evals.runner import observe
 
 
-@pytest.fixture(autouse=True)
-def invented_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUDGIE_OWNER_NAME", "Robin Example")
-    monkeypatch.setenv("BUDGIE_OWNER_ADDRESS", "12 Sample Parade")
-
-
 class Independent:
     def __init__(self) -> None:
         self.requests: list[llm.Request] = []
@@ -54,7 +48,7 @@ def test_development_batches_start_fresh_and_persist_through_the_app(session: Se
 def test_observe_keeps_unsent_rows_and_checked_answers_separate(session: Session) -> None:
     first, second = build().development[:2]
     held = first.model_copy(
-        update={"event": first.event.model_copy(update={"description": "Robin Example"})}
+        update={"event": first.event.model_copy(update={"description": "Transfer to Pat"})}
     )
     model = llm.Scripted(
         [
