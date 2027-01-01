@@ -7,7 +7,7 @@ from sqlalchemy import Engine
 
 from budgie import db, testing
 
-from ..guard import Guard
+from .guard import Guard
 
 
 @contextmanager

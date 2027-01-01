@@ -12,8 +12,8 @@ from budgie import config, llm
 from budgie.model import Model
 from budgie.threads import Usage
 
-from ..guard import Guard
 from ..shared.asking import attempt
+from ..shared.guard import Guard
 from .cases import Case
 from .world import Ran
 

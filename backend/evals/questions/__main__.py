@@ -12,8 +12,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from budgie import config, llm
 
-from ..guard import Guard
 from ..shared.archive import ReplayError
+from ..shared.guard import Guard
 from ..shared.trials import ROOT, TRIALS
 from ..shared.upload import MirrorError, connect
 from . import mirror, recordings, report
@@ -42,7 +42,7 @@ def _run(
     upload: bool,
 ) -> int:
     job = llm.CHAT.model_copy(update={"effort": effort}) if effort else llm.CHAT
-    cases = [by_id(case_id) for case_id in only] or list(CASES)
+    cases = [by_id(case_id) for case_id in dict.fromkeys(only)] or list(CASES)
     answers = trials * len(cases)
     print(
         f"{answers} answers from {job.model} at {job.effort} effort, and up to {answers} "
@@ -64,9 +64,11 @@ def _run(
         )
     print(report.describe(found))
     print(f"Saved in {directory}")
+    if trials < TRIALS:
+        print(f"{trials} trial is for developing. Only {TRIALS} can pass.")
     if upload:
         with connect() as client:
-            name = mirror.experiment(client, found, report.rows(directory))
+            name = mirror.experiment(client, found, report.load_rows(directory), directory.name)
         print(f"Uploaded experiment {name}")
     return 0 if found.passed else 1
 
@@ -116,9 +118,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Kept {len(archive.cases)} answers, of which {passed} passed.")
             case "review":
                 folder = args.run or _latest()
-                print(f"Saved {review(report.rows(folder), folder.name)} labels.")
+                print(f"Saved {review(report.load_rows(folder), folder.name)} labels.")
             case "compare":
-                old, new = (report.report(folder / report.REPORT) for folder in args.runs)
+                old, new = (report.load(folder / report.REPORT) for folder in args.runs)
                 print(report.compare(old, new).model_dump_json(indent=2))
             case "sync":
                 if not args.upload:

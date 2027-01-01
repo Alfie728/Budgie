@@ -11,10 +11,10 @@ from budgie.categorise.taxonomy_v1 import TYPES
 from budgie.model import Model
 
 from .dataset import Dataset, Example, calls
-from .guard import Guard
 from .report import TRIALS, Coverage, Trial, coverage, grade, summarise
 from .runner import TRANSPORT, observe
 from .shared import trials as shared
+from .shared.guard import Guard
 
 
 class Versions(Model):

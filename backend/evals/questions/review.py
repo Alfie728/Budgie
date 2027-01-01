@@ -61,9 +61,11 @@ def review(
     """Ask about each one not answered yet. Each label is saved at once, so stopping is safe."""
     found = labels(path)
     done = {(label.case_id, label.answer) for label in found}
-    waiting = [r for r in chosen(rows, seed) if (r.case_id, r.ran.text) not in done]
+    # The same words in two trials are one answer to look at.
+    waiting = list({(r.case_id, r.ran.text): r for r in chosen(rows, seed)}.items())
+    waiting = [(key, row) for key, row in waiting if key not in done]
     added = 0
-    for number, row in enumerate(waiting, 1):
+    for number, (_, row) in enumerate(waiting, 1):
         opinion = row.opinion
         assert opinion and opinion.direct is not None
         question = by_id(row.case_id).text

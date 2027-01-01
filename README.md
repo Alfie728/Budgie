@@ -77,7 +77,7 @@ Code checks that the right lookup was made, with the right dates and filters, an
 |---|---|
 | `make eval-check` | Free. All 20 right answers must pass, and ten planted mistakes must fail. |
 | `make questions` | Free. Says how many calls a live run would make. |
-| `make questions LIVE=1` | Paid. Asks all 20 three times and saves each answer under `backend/.eval-results/questions/`. `EFFORT=medium` and `TRIALS=1` change the run. |
+| `make questions LIVE=1` | Paid. Asks all 20 three times and saves each answer under `backend/.eval-results/questions/`. `EFFORT=medium` and `TRIALS=1` change the run. One trial is for developing, and never counts as a pass. |
 | `make judge-review` | Free. Shows what the judge said about the last run, for you to agree or disagree with. |
 
 **First run, 1 January 2027,** on Claude Sonnet 5.6 at low effort, three trials of all 20:
@@ -91,11 +91,13 @@ Code checks that the right lookup was made, with the right dates and filters, an
 | Time for an answer | 3.1 seconds in the middle, 8.9 at the longest |
 | Cost | $1.50 for 60 answers and 60 judge calls |
 
-The questions were written by the same agent that built the chat, and one right answer was widened after a trial run. So this shows that nothing is broken, not how the chat does on questions nobody planned for.
+The questions were written by the same agent that built the chat, and one right answer was widened after a trial run. The scorer was made stricter after the three trials, and the same saved answers were scored again with no change. So this shows that nothing is broken, not how the chat does on questions nobody planned for.
 
+- **A truncated or refused reply is a wrong answer.** Only a question that never reached Claude is asked once more, and if that fails too the run is incomplete (decision 133).
+- **Code cannot judge every sentence.** It reads amounts and key phrases, so a wrong conclusion in unusual words can still pass.
 - **The judge** says whether each answer is direct, without burying the point (decision 158). Nobody has checked it yet, so it never fails a run. `make judge-review` shows every answer it failed and five random ones it passed, and saves your replies as labels.
 - **From `backend/`,** `uv run --env-file ../.env python -m evals.questions` also has `keep`, which makes a finished run the recording that is replayed on every push, and `compare`, which puts a later run beside an earlier one.
-- **A replay uses Claude's recorded replies with the real lookups.** It fails when a lookup, a rule or a question changes what happens. New instructions for Claude do not fail it, because only a live run can test them (decision 173).
+- **A replay uses Claude's recorded replies with the real lookups.** It fails when a change means a recorded answer would no longer pass, such as a figure that has gone or a rule that now blocks it. A change that no recorded answer uses does not show here, and the lookups have tests of their own. New instructions for Claude do not fail it, because only a live run can test them (decision 173).
 
 ## Categorisation evals
 

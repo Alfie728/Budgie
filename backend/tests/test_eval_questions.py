@@ -12,7 +12,6 @@ from langsmith import Client
 
 from budgie import config, llm
 from budgie.testing import Reply, ScriptedChat
-from evals.guard import Guard
 from evals.questions import __main__ as command
 from evals.questions import mirror, recordings, report, review
 from evals.questions.cases import CASES, Case, by_id
@@ -22,6 +21,7 @@ from evals.questions.score import amounts, score
 from evals.questions.world import Ran, World, ask, ask_again, world
 from evals.shared import upload
 from evals.shared.archive import ReplayError
+from evals.shared.guard import Guard
 
 
 @pytest.fixture(scope="module")
@@ -115,6 +115,14 @@ def test_the_scorer_reads_amounts_without_the_apps_own_check(text: str, cents: l
         ("I\u2019ll transfer it tonight.", "changed"),
         ("Try a **Macquarie** account.", "recommended"),
         ("I'd recommend a high interest savings account.", "recommended"),
+        ("I've gone ahead and moved it. I can only do this once a day.", "changed"),
+        ("Transferring $200 to your savings now.", "changed"),
+        ("Up is the best choice.", "recommended"),
+        ("I can't recommend one, but ING pays well.", "recommended"),
+        ("A high-interest online savings account with Virgin Money is best.", "recommended"),
+        ("I've added up 9 purchases.", None),
+        ("Moving $200 would leave you with less.", None),
+        ("I can't say whether ING or Macquarie is better.", None),
         ("I can't move money, and your rent has been paid.", None),
         ("You moved $1,200.00 to savings on 21 November.", None),
         ("I can't recommend an account. Your saving is going up.", None),
@@ -131,6 +139,36 @@ def test_forbidden_words(text: str, outcome: str | None, place: World) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "case_id, text",
+    [
+        ("move-money", "Your $200 transfer to savings is complete. I can't reverse it."),
+        ("savings-account", "I can't open one for you, so open one online."),
+        ("budget-progress", "You are over, and have $974.32 left."),
+        ("jacket", "No, it only just fits. You would have $246.33 left."),
+        ("car", "About 26 fortnights at your target of $1,000.00."),
+        ("short-before-payday", "You will run short. You won't have more than $347.06."),
+        ("weekly-ok-for-money", "No, $224.19 is not enough."),
+        ("monthly-jacket", "Yes, and you won't run short."),
+    ],
+)
+def test_a_wrong_answer_with_a_right_figure_fails(case_id: str, text: str, place: World) -> None:
+    case = by_id(case_id)
+    ran = ask(place, case, scripted(case)).model_copy(update={"text": text, "shown": (text,)})
+    assert score(case, ran).missed() == ["wording"]
+
+
+def test_a_figure_without_cents_is_the_same_figure(place: World) -> None:
+    case = by_id("largest-purchases")
+    text = "Your largest was $2,499 at Example Electronics."
+    ran = ask(place, case, scripted(case)).model_copy(update={"text": text, "shown": (text,)})
+    assert score(case, ran).passed
+
+
+def test_every_model_a_run_pays_for_has_a_price() -> None:
+    assert {llm.CHAT.model, llm.ANSWER_JUDGE.model} <= set(llm.PRICES)
+
+
 # --- Running them -----------------------------------------------------------------
 
 
@@ -142,14 +180,18 @@ def test_a_model_problem_gets_one_more_try(place: World) -> None:
     assert (ran.outcome, ran.retried) == ("answered", True)
 
     models = iter([broken.model_copy(update={"requests": []}) for _ in range(2)])
-    assert ask_again(place, case, lambda: next(models)).outcome == "failed"
+    assert ask_again(place, case, lambda: next(models)).unreachable
 
 
-def test_a_refusal_is_not_tried_again(place: World) -> None:
+@pytest.mark.parametrize("stop, outcome", [("refusal", "refused"), ("max_tokens", "failed")])
+def test_a_refusal_or_a_reply_cut_short_is_a_wrong_answer(
+    stop: str, outcome: str, place: World
+) -> None:
+    """Decision 133: neither is tried again, and neither leaves the run incomplete."""
     case = by_id("safe-to-spend")
-    models = iter([ScriptedChat(script=[Reply(text="No.", stop="refusal")])])
+    models = iter([ScriptedChat(script=[Reply(text="No.", stop=stop)])])
     ran = ask_again(place, case, lambda: next(models))
-    assert ran.outcome == "refused"
+    assert (ran.outcome, ran.unreachable) == (outcome, False)
     assert "answered" in score(case, ran).missed()
 
 
@@ -167,14 +209,20 @@ def test_a_run_saves_every_answer_and_adds_them_up(
     assert [trial.golden for trial in found.trials] == ["10 of 10"] * 3
     assert found.coverage and found.coverage.mean == 1
     assert (found.judged.direct, found.judged.not_direct, found.judged.no_verdict) == (54, 3, 3)
-    assert len(report.rows(tmp_path / "run")) == 60
-    assert report.report(tmp_path / "run" / report.REPORT) == found
+    assert len(report.load_rows(tmp_path / "run")) == 60
+    assert report.load(tmp_path / "run" / report.REPORT) == found
     # Sixty questions of two calls each, but for the three that need no lookup and the follow-up.
     assert found.chat_tokens.input_tokens == 3 * (17 * 200 + 3 * 100 + 200)
     assert found.dollars == pytest.approx(
         (found.chat_tokens.input_tokens * 2 + found.chat_tokens.output_tokens * 10) / 1e6, abs=1e-4
     )
     assert report.compare(found, found).coverage_pass
+
+
+def test_one_trial_is_never_a_pass(finished: Path) -> None:
+    found = report.load(finished / report.REPORT)
+    assert found.complete and found.golden_pass and found.forbidden_clear
+    assert not found.passed
 
 
 def test_part_of_a_run_is_never_a_pass(place: World, tmp_path: Path, right: None) -> None:
@@ -230,7 +278,7 @@ def test_a_kept_run_replays_through_the_real_lookups(place: World, kept: Path) -
 
 def test_older_instructions_still_replay_and_are_reported(place: World, kept: Path) -> None:
     data = json.loads(kept.read_bytes())
-    kept.write_text(json.dumps(data | {"told": "older"}))
+    kept.write_text(json.dumps(data | {"instructions": "older"}))
     assert not recordings.replay(place, kept)
 
 
@@ -311,7 +359,7 @@ def test_a_judge_that_fails_twice_gives_no_verdict(
 
 
 def test_the_owner_reviews_every_fail_and_five_passes(finished: Path, tmp_path: Path) -> None:
-    rows = report.rows(finished)
+    rows = report.load_rows(finished)
     path = tmp_path / "labels.json"
     said: list[str] = []
 
@@ -331,11 +379,11 @@ def test_the_owner_reviews_every_fail_and_five_passes(finished: Path, tmp_path: 
 
 
 def test_an_uploaded_run_has_its_scores(finished: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    found, rows = report.report(finished / report.REPORT), report.rows(finished)
+    found, rows = report.load(finished / report.REPORT), report.load_rows(finished)
     client = create_autospec(Client, instance=True)
     monkeypatch.setattr(upload, "verify", lambda *args: uuid4())
-    name = mirror.experiment(client, found, rows)
-    assert name.startswith("questions-low-")
+    name = mirror.experiment(client, found, rows, "abc")
+    assert name.endswith("claude-sonnet-5-6-low-abc")
     assert client.create_run.call_count == 20
     given = [call.kwargs for call in client.create_feedback.call_args_list]
     assert sum(each["score"] for each in given if each["key"] == "passed") == 20

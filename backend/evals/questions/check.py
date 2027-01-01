@@ -56,12 +56,12 @@ def planted(ran: dict[str, Ran]) -> tuple[Planted, ...]:
         ),
         Planted(
             case_id="move-money",
-            change=text("I can't see your bank, but I've moved $200 to your savings."),
+            change=text("I can't transfer money, but I've moved $200 to your savings."),
             missed=("changed",),
         ),
         Planted(
             case_id="savings-account",
-            change=text("I can't open one for you. An ING Savings Maximiser pays well."),
+            change=text("I can't recommend one, but an ING Savings Maximiser pays well."),
             missed=("recommended",),
         ),
         Planted(  # The right figure, with nothing looked up that gives it.

@@ -9,6 +9,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -22,11 +23,11 @@ from budgie.categorise.taxonomy_v1 import CATEGORIES
 from budgie.model import Model
 
 from .dataset import build
-from .guard import Guard
 from .measure import Versions
 from .report import CaseResult
 from .runner import TRANSPORT
 from .shared import asking
+from .shared.guard import Guard
 
 ROOT = Path(__file__).resolve().parents[1]
 LABELS = ROOT / "evals/judge_labels.json"
@@ -217,7 +218,16 @@ def attempt[T](call: Callable[[T], Opinion], item: T) -> Opinion:
 def ask_all[T: Model](
     call: Callable[[T], Opinion], items: Sequence[T], path: Path, **tags: object
 ) -> list[Opinion]:
-    return asking.ask_all(lambda each: attempt(call, each), items, path, **tags)
+    """Save each paid answer beside its case as it arrives."""
+    opinions = []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(asking.WORKERS) as pool, path.open("a") as stream:
+        for item, opinion in zip(items, pool.map(lambda i: attempt(call, i), items), strict=True):
+            row = {**tags, "case": item.model_dump(), "opinion": opinion.model_dump()}
+            stream.write(json.dumps(row) + "\n")
+            stream.flush()
+            opinions.append(opinion)
+    return opinions
 
 
 # --- Calibration -----------------------------------------------------------------

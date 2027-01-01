@@ -1,7 +1,7 @@
 import pytest
 
 from budgie import config
-from evals.guard import Guard
+from evals.shared.guard import Guard
 
 
 def test_evals_refuse_even_a_configured_real_profile() -> None:

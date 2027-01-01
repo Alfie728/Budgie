@@ -9,7 +9,7 @@
     "retries": 1,
     "method": "json_schema"
   },
-  "told": "5f7fedc700e9943dbfff979b1c3ab9a09d939e5d50a25aa363321967d1c16b53",
+  "instructions": "5f7fedc700e9943dbfff979b1c3ab9a09d939e5d50a25aa363321967d1c16b53",
   "cases": [
     {
       "case_id": "safe-to-spend",

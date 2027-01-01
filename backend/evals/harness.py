@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session
 from budgie import config, llm
 
 from .dataset import Dataset, Example, calls
-from .guard import Guard
 from .runner import observe
 from .score import LISTED, score_group
+from .shared.guard import Guard
 
 
 class _Probe:

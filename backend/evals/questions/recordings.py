@@ -1,7 +1,8 @@
 """Replay a paid run's answers on every push, with no key (decision 121).
 
 Claude's replies are recorded and everything else runs for real: the lookups,
-the rules, the figure check and the scorer. So a broken lookup fails here.
+the rules, the figure check and the scorer. It fails when a recorded answer would
+no longer be right. Whether each lookup is right is for its own tests.
 """
 
 from collections.abc import Sequence
@@ -19,7 +20,7 @@ from . import report
 from .cases import CASES, Case
 from .report import Row
 from .score import score
-from .world import Said, World, ask, told
+from .world import Said, World, ask, instructions
 
 PATH = Path(__file__).parent / "recordings" / "questions.json"
 
@@ -35,7 +36,7 @@ class Archive(Model):
     version: Literal[1]
     source: Literal["live-development"]
     job: llm.Job
-    told: str
+    instructions: str
     cases: tuple[Kept, ...]
 
 
@@ -53,10 +54,10 @@ def _best(rows: Sequence[Row]) -> Row:
 
 def keep(directory: Path, path: Path = PATH) -> Archive:
     """Turn a finished run into the recording, so that nothing is paid for twice."""
-    found = report.report(directory / report.REPORT)
+    found = report.load(directory / report.REPORT)
     if not found.complete:
         raise ReplayError("Only a complete run can be kept")
-    rows = report.rows(directory)
+    rows = report.load_rows(directory)
     kept = []
     for case in CASES:
         best = _best([row for row in rows if row.case_id == case.id])
@@ -72,7 +73,7 @@ def keep(directory: Path, path: Path = PATH) -> Archive:
         version=1,
         source="live-development",
         job=found.versions.job,
-        told=found.versions.told,
+        instructions=found.versions.instructions,
         cases=tuple(kept),
     )
     save(path, archive)
@@ -104,4 +105,4 @@ def replay(world: World, path: Path = PATH) -> bool:
 
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(one, zip(CASES, archive.cases, strict=True)))
-    return archive.told == told(world.engine)
+    return archive.instructions == instructions(world.engine)

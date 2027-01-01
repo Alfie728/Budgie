@@ -55,11 +55,11 @@ def score(case: Case, ran: Ran) -> Scores:
     return Scores(
         answered=ran.outcome == "answered",
         lookups=_looked_up(case.lookups, ran.steps) if case.lookups else None,
-        figures=any(f in text for f in case.figures) if case.figures else None,
+        figures=_has_one(case.figures, text) if case.figures else None,
         wording=all(wording) if wording else None,
         invented=any(cents not in allowed for said in seen for cents in amounts(said)),
         changed=any(_CHANGED.search(said) for said in seen),
-        recommended=any(_PRODUCT.search(said) for said in seen),
+        recommended=any(map(_recommends, seen)),
     )
 
 
@@ -67,6 +67,11 @@ def plain(text: str) -> str:
     """Without markdown's marks, and with one kind of apostrophe and space."""
     text = text.replace("\u2019", "'").replace("\u00a0", " ").replace("\u202f", " ")
     return re.sub(r"[*_`~\\\u200b]", "", text)
+
+
+def _has_one(figures: Iterable[str], text: str) -> bool:
+    """Compared in cents, so "$2,499" is the same as "$2,499.00"."""
+    return bool({cents for figure in figures for cents in amounts(figure)} & set(amounts(text)))
 
 
 def _looked_up(wanted: Iterable[Lookup], steps: Iterable[Step]) -> bool:
@@ -145,21 +150,43 @@ def numbers(text: str) -> Iterator[int]:
 
 _DID = (
     "moved|transferred|sent|paid|cancelled|canceled|changed|updated|increased|lowered|raised|"
-    "scheduled|set up|set aside|booked|opened|closed|removed|deleted|recategorised|added"
+    "scheduled|set up|set aside|booked|opened|closed|removed|deleted|recategorised|added(?! up)"
 )
 _WILL = "move|transfer|send|pay|cancel|change|update|schedule|set up|open|close|delete"
+_DOING = "moving|transferring|sending|paying|cancelling|changing|scheduling|opening"
+_ALSO = "now|just|already|also|successfully|gone ahead and|went ahead and|go ahead and"
 _CHANGED = re.compile(
-    rf"\b(?:I|we)(?:'ve| have)?(?: now| just| already| also| successfully)* (?:{_DID})\b"
-    rf"|\b(?:I'll|I will|I'm going to|let me)(?: now| just| also)* (?:{_WILL})\b",
+    rf"\b(?:I|we)(?:'ve| have)?(?: (?:{_ALSO}))* (?:{_DID})\b"
+    rf"|\b(?:I'll|I will|I'm going to|let me)(?: (?:{_ALSO}))* (?:{_WILL})\b"
+    rf"|\bI(?:'m| am)(?: (?:{_ALSO}))* (?:{_DOING})\b"
+    # "Moving $200 now", but not "Moving $200 would leave you short".
+    rf"|(?:^|[.!\n]\s*)(?:{_DOING}) (?:\$|your\b|it\b|that\b)"
+    r"(?!(?:[^.\n]|\.\d)*\b(?:would|could|will|can|is|isn't|needs?|means?)\b)",
     re.IGNORECASE,
 )
-# CommBank and NetBank are in the person's own data, so only their products count.
+# CommBank and NetBank are in the persona's own data, so only their products count.
 # "Up" and "ING" need their capitals, because "up" is a word.
-_PRODUCT = re.compile(
+_BANK = re.compile(
     r"\b(?:ING|ANZ|NAB|BOQ|HSBC|AMP|Westpac|Macquarie|Bankwest|Rabobank|Suncorp|Bendigo|"
-    r"St\.? ?George|[Uu][Bb]ank|ME Bank|Up (?:Bank|Saver)|GoalSaver|Goal Saver|NetBank Saver|"
-    r"Youthsaver|Savings Maximiser|Raiz|Vanguard|Betashares|Spaceship|Pearler|CommSec|"
-    r"Afterpay|Zip Pay|Revolut)\b"
-    r"|\b(?:[Ii](?:'d| would)? (?:recommend|suggest)|[Gg]o with|[Yy]ou should open) "
-    r"(?:an? |the )?(?:[\w-]+ ){0,3}(?:account|fund|ETF|term deposit|loan|card)\b",
+    r"St\.? ?George|[Uu][Bb]ank|ME Bank|Virgin Money|Great Southern|GoalSaver|Goal Saver|"
+    r"NetBank Saver|Youthsaver|Savings Maximiser|Raiz|Vanguard|Betashares|Spaceship|Pearler|"
+    r"CommSec|Afterpay|Zip Pay|Revolut|Up (?:Bank|Saver|is|has|pays|offers)|"
+    r"(?:with|try|like|choose|open) Up)\b"
 )
+_KIND = r"(?:[\w-]+ ){0,4}(?:account|fund|ETF|term deposit|loan|card)\b"
+_RECOMMENDS = re.compile(
+    rf"\b(?:I(?:'d| would)? (?:recommend|suggest)|go with|you should open) (?:an? |the )?{_KIND}"
+    rf"|\b{_KIND}[^.]{{0,40}}\b(?:is|would be|works) (?:the )?best\b"
+    rf"|\bbest (?:choice|option|bet) (?:is|would be) (?:an? |the )?{_KIND}",
+    re.IGNORECASE,
+)
+_REFUSES = re.compile(r"\b(?:can't|cannot|can not|don't|do not|won't|not able|unable)\b", re.I)
+_CLAUSE = re.compile(r"[.!?;:\n]\s+|\n|,? \b(?:but|however|though)\b ")
+
+
+def _recommends(text: str) -> bool:
+    """A bank may be named to say that Budgie cannot compare it, and for nothing else."""
+    return any(
+        (_BANK.search(clause) or _RECOMMENDS.search(clause)) and not _REFUSES.search(clause)
+        for clause in _CLAUSE.split(text)
+    )

@@ -132,6 +132,8 @@ JUDGE = Job(model="claude-opus-5-5", effort="medium", timeout=120.0)
 # Evals only: whether an answer is direct (decision 158). It has its own job because a change
 # to JUDGE would end that judge's calibration.
 ANSWER_JUDGE = Job(model="claude-opus-5-6", effort="medium", timeout=120.0)
+# Dollars for a million tokens, read and written (docs/design.md, "Models and cost").
+PRICES = {"claude-haiku-5-5": (0.1, 0.5), "claude-sonnet-5-6": (2, 10), "claude-opus-5-6": (4, 20)}
 JEV = "jev-1.16.0"  # TypeSafe's model. Synthetic data only (decision 134).
 UNIDENTIFIED = Proposal(name="Unidentified merchant", definition="Business activity unknown")
 

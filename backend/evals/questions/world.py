@@ -26,9 +26,9 @@ from budgie.synth.setup import sort
 from budgie.testing import Reply
 from budgie.threads import Outcome, Step, Usage
 
-from ..guard import Guard
+from ..shared.guard import Guard
 from ..shared.world import database
-from .cases import CASES, TODAY, Case, Person
+from .cases import CASES, TODAY, Case, Persona
 
 # The day the newcomer first uploaded a file. They never confirm a budget.
 _JOINED = date(2026, 10, 12)
@@ -64,16 +64,18 @@ class Ran(Model):
     seconds: float
     replies: tuple[Said, ...]
     retried: bool = False
+    # Claude could not be reached. A refusal or a reply cut short is an answer, though a wrong one.
+    unreachable: bool = False
 
 
 class World(Model, arbitrary_types_allowed=True):
     engine: Engine
-    people: dict[Person, int]
+    personas: dict[Persona, int]
 
     def thread(self, session: Session, case: Case) -> date | None:
         if case.thread == "setup":
             return None
-        account = self.people[case.person]
+        account = self.personas[case.persona]
         cycle = cycles.at(session, account, TODAY)
         if case.thread == "finished":
             cycle = cycles.at(session, account, cycle.start - DAY)
@@ -84,25 +86,25 @@ class World(Model, arbitrary_types_allowed=True):
 def world(guard: Guard) -> Iterator[World]:
     """A new database with everyone in it, loaded once for a whole run."""
     with database(guard) as engine:
-        yield World(engine=engine, people=load(engine, guard.settings))
+        yield World(engine=engine, personas=load(engine, guard.settings))
 
 
-def load(engine: Engine, settings: config.Settings) -> dict[Person, int]:
-    people: list[Person] = list(dict.fromkeys(case.person for case in CASES))
+def load(engine: Engine, settings: config.Settings) -> dict[Persona, int]:
+    personas: list[Persona] = list(dict.fromkeys(case.persona for case in CASES))
 
-    def one(person: Person) -> int:
+    def one(persona: Persona) -> int:
         with Session(engine) as session:
             with session.begin():
                 account = accounts.create(session)
-            if person == "newcomer":
+            if persona == "newcomer":
                 _join(session, account, settings)
             else:
-                demo.load(session, account, person, TODAY, settings)
+                demo.load(session, account, persona, TODAY, settings)
             session.commit()
             return account
 
-    with ThreadPoolExecutor(len(people)) as pool:
-        return dict(zip(people, pool.map(one, people), strict=True))
+    with ThreadPoolExecutor(len(personas)) as pool:
+        return dict(zip(personas, pool.map(one, personas), strict=True))
 
 
 def _join(session: Session, account: int, settings: config.Settings) -> None:
@@ -120,9 +122,14 @@ class _Recorder(BaseCallbackHandler):
 
     def __init__(self) -> None:
         self.replies: list[Said] = []
+        self.broke = False
+
+    def on_llm_error(self, error: BaseException, **kwargs: Any) -> None:
+        self.broke = True
 
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         made = response.generations[0][0]
+        self.broke = False
         assert isinstance(made, ChatGeneration) and isinstance(made.message, AIMessage)
         message = made.message
         self.replies.append(
@@ -154,7 +161,7 @@ def _add(one: Usage, other: Usage) -> Usage:
 
 def ask(world: World, case: Case, model: BaseChatModel) -> Ran:
     """Ask the case's question, after any earlier ones, with a memory of its own."""
-    account = world.people[case.person]
+    account = world.personas[case.persona]
     with Session(world.engine) as session:
         thread = world.thread(session, case)
         note = prompt.note(session, account, thread, TODAY)
@@ -183,19 +190,20 @@ def ask(world: World, case: Case, model: BaseChatModel) -> Ran:
         usage=usage,
         seconds=round(time.monotonic() - started, 1),
         replies=tuple(recorder.replies),
+        unreachable=turn.outcome == "failed" and recorder.broke,
     )
 
 
 def ask_again(world: World, case: Case, model: Callable[[], BaseChatModel]) -> Ran:
-    """A model problem gets one more try (decision 133). A refusal is an answer, so it stands."""
+    """One more try when Claude could not be reached (decision 133). Any other failure stands."""
     ran = ask(world, case, model())
-    if ran.outcome != "failed":
+    if not ran.unreachable:
         return ran
     again = ask(world, case, model())
     return again.model_copy(update={"usage": _add(ran.usage, again.usage), "retried": True})
 
 
-def told(engine: Engine) -> str:
+def instructions(engine: Engine) -> str:
     """Identifies what Claude is told: the instructions, and each lookup's words and inputs."""
     lookups = [[t.name, t.description, t.args] for t in tools.build(engine)]
     said = json.dumps([prompt.INSTRUCTIONS, lookups], sort_keys=True)

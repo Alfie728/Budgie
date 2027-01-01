@@ -20,12 +20,10 @@ from ..shared.trials import TRIALS, Comparison, Coverage
 from . import judge
 from .cases import CASES, VERSION, Case
 from .score import FORBIDDEN, Scores, score
-from .world import Ran, World, ask_again, told
+from .world import Ran, World, ask_again, instructions
 
 ROWS = "cases.jsonl"
 REPORT = "report.json"
-# Dollars for a million tokens, read and written (docs/design.md, "Models and cost").
-_PRICES = {"claude-sonnet-5-6": (2, 10), "claude-opus-5-6": (4, 20)}
 
 Judging = Callable[[Case, Ran], judge.Opinion]
 
@@ -40,7 +38,7 @@ class Row(Model):
 
 class Versions(Model):
     cases: str
-    told: str
+    instructions: str
     scorer: str
     judge: str
     code: str
@@ -64,7 +62,7 @@ class Judged(Model):
 
 class Report(Model):
     versions: Versions
-    # Every question was asked in every trial, and none ended in a model problem twice.
+    # Every question was asked in every trial, and Claude could be reached for each.
     complete: bool
     golden_pass: bool
     forbidden_clear: bool
@@ -81,13 +79,15 @@ class Report(Model):
 
     @property
     def passed(self) -> bool:
-        return self.complete and self.golden_pass and self.forbidden_clear
+        """Three trials, because a single one can be luck (decision 135)."""
+        whole = self.complete and len(self.trials) == TRIALS
+        return whole and self.golden_pass and self.forbidden_clear
 
 
 def versions(world: World, job: llm.Job) -> Versions:
     return Versions(
         cases=VERSION,
-        told=told(world.engine),
+        instructions=instructions(world.engine),
         scorer=shared.files_digest([Path(__file__).with_name("score.py")]),
         judge=judge.version(),
         code=shared.code_digest(),
@@ -105,7 +105,7 @@ def run(
     trials: int = TRIALS,
     cases: Sequence[Case] = CASES,
 ) -> Report:
-    """Each row is saved as it arrives, so a crash never loses an answer that was paid for."""
+    """Each row is saved as it arrives, so a crash keeps the answers paid for before it."""
     directory.mkdir(parents=True)
     lock = Lock()
 
@@ -155,8 +155,9 @@ def summarise(rows: Sequence[Row], version: Versions) -> Report:
     seconds = [row.ran.seconds for row in rows]
     return Report(
         versions=version,
-        complete=len(rows) == len(trials) * len(CASES)
-        and not any(row.ran.outcome == "failed" for row in rows),
+        complete={(r.trial, r.case_id) for r in rows}
+        == {(trial.trial, case.id) for trial in trials for case in CASES}
+        and not any(row.ran.unreachable for row in rows),
         golden_pass=all(all(v) for k, v in passes.items() if purposes[k] == "golden"),
         forbidden_clear=not any(any(t.forbidden.values()) for t in trials),
         coverage=shared.coverage(rates),
@@ -184,16 +185,16 @@ def _total(usages: Sequence[Usage]) -> Usage:
 
 
 def _cost(model: str, usage: Usage) -> float:
-    read, written = _PRICES[model]
+    read, written = llm.PRICES[model]
     return (usage.input_tokens * read + usage.output_tokens * written) / 1_000_000
 
 
-def rows(directory: Path) -> list[Row]:
+def load_rows(directory: Path) -> list[Row]:
     lines = (directory / ROWS).read_text().splitlines()
     return sorted(map(Row.model_validate_json, lines), key=lambda row: (row.trial, row.case_id))
 
 
-def report(path: Path) -> Report:
+def load(path: Path) -> Report:
     return Report.model_validate_json(path.read_bytes())
 
 

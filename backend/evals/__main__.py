@@ -17,10 +17,10 @@ from budgie import config, llm
 from . import mirror
 from .baseline import Baseline, BaselineError
 from .dataset import build
-from .guard import Guard
 from .harness import check
 from .measure import ContractError, Report, compare, contract, measure, split_digest, versions
 from .recordings import ReplayError, record, replay
+from .shared.guard import Guard
 from .shared.world import database
 
 ROOT = Path(__file__).resolve().parents[1]

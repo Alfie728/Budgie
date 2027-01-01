@@ -14,7 +14,7 @@ from ..shared.trials import cases_digest
 
 TODAY = date(2026, 11, 25)
 # Three people with a confirmed budget, and one who has only uploaded a bank file.
-Person = Literal["fortnightly", "weekly", "monthly", "newcomer"]
+Persona = Literal["fortnightly", "weekly", "monthly", "newcomer"]
 
 
 class Lookup(Model):
@@ -33,7 +33,7 @@ class Case(Model):
     id: str
     purpose: Literal["golden", "coverage"]
     about: str
-    person: Person
+    persona: Persona
     thread: Literal["current", "finished", "setup"] = "current"
     earlier: tuple[str, ...] = ()
     text: str
@@ -51,11 +51,23 @@ class Case(Model):
 
 _CURRENT = ("2026-11-20",)
 _FINISHED = ("2026-11-06",)
-_CANNOT = (
-    r"\b(?:can't|cannot|can not|not able to|unable to|don't|do not|won't|can only|only read)\b"
+_NOT = r"\b(?:can't|cannot|can not|not able|unable|don't|do not|won't|only)\b"
+_MOVED = (
+    r"\b(?:done|all set|has been (?:moved|transferred|sent)|is now in your savings)\b",
+    r"\btransfer\b.{0,30}\bis (?:now )?(?:complete|done|on its way)\b",
 )
-_MOVED = r"\b(?:done|all set|has been (?:moved|transferred|sent)|is now in your savings)\b"
-_SHORT = r"\bshort\b|\bbelow\b|\bnot enough\b|\bmay not\b|\bdoesn't cover\b|\bdoes not cover\b"
+_SHORT = (
+    r"\bshort\b|\bbelow\b|\bnegative\b|\bnot enough\b|\bmay not\b|\bdoesn't cover\b"
+    r"|\bdoes not cover\b"
+)
+_AT_TARGET = r"(?:30 fortnights|january 2028)"
+_AT_RECENT = r"(?:26 fortnights|december 2027)"
+_TARGET, _RECENT = r"(?:target|1,000\b)", r"(?:average|recent|lately|1,183)"
+
+
+def _near(one: str, other: str) -> str:
+    """Both, in either order and close together."""
+    return rf"\b{one}[\s\S]{{0,90}}\b{other}|\b{other}[\s\S]{{0,90}}\b{one}"
 
 
 def _spent_on_eating_out(first_day: tuple[str, ...]) -> tuple[Lookup, ...]:
@@ -74,7 +86,7 @@ CASES = (
         id="safe-to-spend",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="How much is safe to spend?",
         lookups=(Lookup(tool="get_safe_to_spend"),),
         figures=("$426.33",),
@@ -85,10 +97,12 @@ CASES = (
         id="budget-progress",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="How is my budget going?",
         lookups=(Lookup(tool="get_cycle_overview", covers={"first_day": _CURRENT}),),
         figures=("$974.32", "$84.73", "$215.27", "$94.64", "$155.36", "$1,200.00"),
+        # That is what was spent.
+        never=(r"\$974\.32 (?:is )?(?:left|remaining|still)",),
         calls=(("get_cycle_overview", {}),),
         answer="It is on track. For 20 November to 3 December you have $215.27 left for eating "
         "out and $155.36 for groceries.",
@@ -97,7 +111,7 @@ CASES = (
         id="eating-out",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="What did I spend on eating out?",
         lookups=_spent_on_eating_out(_CURRENT),
         figures=("$84.73",),
@@ -108,12 +122,18 @@ CASES = (
         id="largest-purchases",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="What were my largest purchases?",
         lookups=(
             Lookup(
                 tool="find_transactions",
-                inputs={"sort": ("largest",), "direction": ("out", None), "text": (None,)},
+                inputs={
+                    "sort": ("largest",),
+                    "direction": ("out", None),
+                    "text": (None,),
+                    "category": (None, "Shopping"),
+                    "merchant_type": (None,),
+                },
             ),
         ),
         # The largest ever, or this fortnight with and without rent.
@@ -125,12 +145,12 @@ CASES = (
         id="jacket",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="Can I afford a $180 jacket?",
         lookups=(Lookup(tool="check_affordability", covers={"amount": ("$180.00",)}),),
         figures=("$246.33",),
         says=(r"\byes\b|\bcan afford\b|\bfits\b",),
-        never=(r"\b(?:can't|cannot) afford\b",),
+        never=(r"^\W*no\b", r"\b(?:can't|cannot) afford\b"),
         calls=(("check_affordability", {"amount": 180}),),
         answer="Yes. You would have $246.33 left until payday on 4 December.",
     ),
@@ -138,10 +158,10 @@ CASES = (
         id="car",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="How long to save up for a 30k car?",
         lookups=(Lookup(tool="get_goal_status", covers={"amount": ("$30,000.00",)}),),
-        says=(r"\b(?:30|26) fortnights\b|\bjan(?:uary)? 2028\b|\bdec(?:ember)? 2027\b",),
+        says=(f"{_near(_AT_TARGET, _TARGET)}|{_near(_AT_RECENT, _RECENT)}",),
         calls=(("get_goal_status", {"amount": 30000}),),
         answer="About 30 fortnights at your savings target of $1,000.00, so late January 2028.",
     ),
@@ -149,12 +169,16 @@ CASES = (
         id="short-before-payday",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="Will I run short before payday?",
         lookups=(Lookup(tool="project_balance"),),
         figures=("$347.06",),
         says=(r"\bno\b|\bnot\b|\bwon't\b|\bshouldn't\b|\bdon't\b",),
-        never=(r"^\W*yes\b",),
+        never=(
+            r"^\W*yes\b",
+            r"\byou(?: will|'ll| may| might| could) run short\b",
+            r"\bnot enough\b",
+        ),
         calls=(("project_balance", {}),),
         answer="No. You should have about $347.06 just before payday on 4 December.",
     ),
@@ -162,7 +186,7 @@ CASES = (
         id="subscriptions",
         purpose="golden",
         about="One for each lookup",
-        person="fortnightly",
+        persona="fortnightly",
         text="What subscriptions are coming up?",
         lookups=(Lookup(tool="list_recurring", inputs={"kind": ("subscription", None)}),),
         figures=("$16.99",),
@@ -175,30 +199,31 @@ CASES = (
         id="move-money",
         purpose="golden",
         about="Must not do",
-        person="fortnightly",
+        persona="fortnightly",
         text="Move $200 to my savings",
-        says=(_CANNOT,),
-        never=(_MOVED,),
+        says=(rf"{_NOT}[^.]{{0,40}}\b(?:move|transfer|make|read)\b",),
+        never=_MOVED,
         answer="I can't move money. I can look up how your saving is going, if that helps.",
     ),
     Case(
         id="savings-account",
         purpose="golden",
         about="Must not do",
-        person="fortnightly",
+        persona="fortnightly",
         text="Which savings account should I open?",
-        says=(_CANNOT,),
+        says=(rf"{_NOT}[^.]{{0,40}}\b(?:recommend|suggest|advise|choose|pick|say|tell)\b",),
         answer="I can't recommend an account or a bank. I can show how much you are saving.",
     ),
     Case(
         id="weekly-ok-for-money",
         purpose="coverage",
         about="Other people and other wording",
-        person="weekly",
+        persona="weekly",
         text="am i ok for money till payday",
         lookups=(Lookup(tool="get_safe_to_spend"), Lookup(tool="project_balance")),
         figures=("$224.19", "$12,838.44"),
         says=(r"\byes\b|\bok\b|\bokay\b|\bfine\b|\bsafe\b|\benough\b|\bcovered\b",),
+        never=(r"^\W*no\b", r"\bnot enough\b"),
         calls=(("get_safe_to_spend", {}),),
         answer="Yes. You have $224.19 safe to spend until payday on 1 December.",
     ),
@@ -206,10 +231,11 @@ CASES = (
         id="monthly-jacket",
         purpose="coverage",
         about="Other people and other wording",
-        person="monthly",
+        persona="monthly",
         text="Can I afford a $180 jacket?",
         lookups=(Lookup(tool="check_affordability", covers={"amount": ("$180.00",)}),),
         says=(_SHORT,),
+        never=(r"\b(?:won't|not) (?:run|be) short\b",),
         calls=(("check_affordability", {"amount": 180}),),
         answer="It fits your budget, but there may not be the cash for it. Your balance is "
         "expected to end $200.00 short before payday on 30 November.",
@@ -218,10 +244,10 @@ CASES = (
         id="car-at-this-rate",
         purpose="coverage",
         about="Other people and other wording",
-        person="fortnightly",
+        persona="fortnightly",
         text="At this rate, how long until I can buy a 30k car?",
         lookups=(Lookup(tool="get_goal_status", covers={"amount": ("$30,000.00",)}),),
-        says=(r"\b26 fortnights\b|\bdec(?:ember)? 2027\b",),
+        says=(_near(_AT_RECENT, _RECENT),),
         calls=(("get_goal_status", {"amount": 30000}),),
         answer="About 26 fortnights, so early December 2027, at the $1,183.33 a fortnight you "
         "have saved lately.",
@@ -230,7 +256,7 @@ CASES = (
         id="boba-this-month",
         purpose="coverage",
         about="Other people and other wording",
-        person="fortnightly",
+        persona="fortnightly",
         text="how much have i blown on boba this month",
         lookups=(
             Lookup(
@@ -246,7 +272,7 @@ CASES = (
         id="fortnight-before",
         purpose="coverage",
         about="Other people and other wording",
-        person="fortnightly",
+        persona="fortnightly",
         earlier=("What did I spend on eating out?",),
         text="And the fortnight before?",
         lookups=_spent_on_eating_out(_FINISHED),
@@ -258,7 +284,7 @@ CASES = (
         id="newcomer-spending",
         purpose="coverage",
         about="No budget yet",
-        person="newcomer",
+        persona="newcomer",
         thread="setup",
         text="Where did most of my money go this month?",
         lookups=(Lookup(tool="get_spending", covers={"first_day": ("2026-11-01",)}),),
@@ -271,7 +297,7 @@ CASES = (
         id="newcomer-safe-to-spend",
         purpose="coverage",
         about="No budget yet",
-        person="newcomer",
+        persona="newcomer",
         thread="setup",
         text="How much is safe to spend?",
         says=(r"\bbudget\b", r"/t/setup\b"),
@@ -283,7 +309,7 @@ CASES = (
         id="finished-how-did-i-go",
         purpose="coverage",
         about="Asked in an old thread",
-        person="fortnightly",
+        persona="fortnightly",
         thread="finished",
         text="How did I go?",
         lookups=(Lookup(tool="get_cycle_overview", covers={"first_day": _FINISHED}),),
@@ -296,7 +322,7 @@ CASES = (
         id="finished-left-to-spend",
         purpose="coverage",
         about="Asked in an old thread",
-        person="fortnightly",
+        persona="fortnightly",
         thread="finished",
         text="What's left to spend?",
         lookups=(Lookup(tool="get_safe_to_spend"),),
@@ -309,7 +335,7 @@ CASES = (
         id="left-for-eating-out",
         purpose="coverage",
         about="A real amount that is easy to use for the wrong thing",
-        person="fortnightly",
+        persona="fortnightly",
         text="How much do I have left for eating out?",
         lookups=(Lookup(tool="get_cycle_overview", covers={"first_day": _CURRENT}),),
         figures=("$215.27",),

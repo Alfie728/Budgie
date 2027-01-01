@@ -9,10 +9,10 @@ from budgie import config, llm
 from budgie.model import Model
 
 from .dataset import Example, build, calls
-from .guard import Guard
 from .runner import Outcome, observe
 from .shared.archive import ReplayError as ReplayError
 from .shared.archive import load, save
+from .shared.guard import Guard
 
 DIRECTORY = Path(__file__).parent / "recordings"
 FILENAME = "categorisation.json"

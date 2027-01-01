@@ -12,7 +12,7 @@ from langsmith.utils import LangSmithError
 from budgie import config
 from budgie.model import Model
 
-from ..guard import Guard
+from .guard import Guard
 
 
 class MirrorError(RuntimeError):
