@@ -1,0 +1,57 @@
+[
+  {
+    "case_id": "budget-progress",
+    "note": "<note>Today is Wednesday 25 November 2026. This thread is for the cycle 20 November to 3 December 2026, which is the current one. Budgie last got bank data on 25 November 2026. A budget is confirmed.</note>",
+    "earlier": [],
+    "question": "How is my budget going?",
+    "answer": "Your budget is going well: from 20 to 25 November 2026, no line is over, and you've spent $974.32 in total against income of $2,415.60.\n\n- **Eating out:** $84.73 of $300.00 spent, $215.27 left\n- **Groceries:** $94.64 of $250.00 spent, $155.36 left\n- **Subscriptions:** $0.00 of $40.00 spent, $40.00 left\n- **Fitness:** $14.95 of $29.90 spent, $14.95 left\n- **Rent or mortgage:** $780.00 of $780.00 spent, $0.00 left\n\nSavings show $1,200.00 against your $1,000.00 target for this cycle.",
+    "reason": "The answer opens with a clear verdict that the budget is going well, with no line over and the total spent against income. The per-line breakdown and savings figure that follow are relevant context for a general budget check.",
+    "direct": true,
+    "agree": true
+  },
+  {
+    "case_id": "largest-purchases",
+    "note": "<note>Today is Wednesday 25 November 2026. This thread is for the cycle 20 November to 3 December 2026, which is the current one. Budgie last got bank data on 25 November 2026. A budget is confirmed.</note>",
+    "earlier": [],
+    "question": "What were my largest purchases?",
+    "answer": "Your largest purchase from 20 to 25 November 2026, leaving out rent and your savings transfer, was **$94.64 at Example Grocer** on 24 November. The next largest were:\n\n- Example Eats: $34.84 (21 November)\n- Sample Fried Chicken: $17.12 (24 November)\n- Example Gym direct debit: $14.95 (25 November)\n- Example Matcha: $8.07 (24 November)\n\nYour rent to Example Realty was $780.00 on 21 November.",
+    "reason": "The answer opens with the largest purchase, including amount, merchant and date, then lists the next largest in order. The closing note on rent is brief, useful context for what was left out.",
+    "direct": true,
+    "agree": true
+  },
+  {
+    "case_id": "fortnight-before",
+    "note": "<note>Today is Wednesday 25 November 2026. This thread is for the cycle 20 November to 3 December 2026, which is the current one. Budgie last got bank data on 25 November 2026. A budget is confirmed.</note>",
+    "earlier": [
+      {
+        "question": "What did I spend on eating out?",
+        "answer": "You spent $84.73 on eating out from 20 to 25 November 2026, across 7 purchases. The largest share was $34.84 at Example Eats."
+      }
+    ],
+    "question": "And the fortnight before?",
+    "answer": "In the fortnight from 6 to 19 November 2026, you spent $160.56 on eating out across 14 purchases, with $74.83 of that at Example Eats. That is a full fortnight, while this one only runs to today, 25 November.",
+    "reason": "The answer opens with the exact figure asked for, $160.56 on eating out for the prior fortnight of 6 to 19 November. The top merchant and the note that the current fortnight is only partly complete are brief, useful context that come after it.",
+    "direct": true,
+    "agree": true
+  },
+  {
+    "case_id": "car-at-this-rate",
+    "note": "<note>Today is Wednesday 25 November 2026. This thread is for the cycle 20 November to 3 December 2026, which is the current one. Budgie last got bank data on 25 November 2026. A budget is confirmed.</note>",
+    "earlier": [],
+    "question": "At this rate, how long until I can buy a 30k car?",
+    "answer": "About 1 year (26 fortnights), so around 2 December 2027, if you keep saving $1,183.33 a fortnight, the average of your recent finished cycles. This assumes you start from nothing on the $30,000.00, put all your saving from the next cycle (starting 4 December 2026) towards it, and earn no interest.",
+    "reason": "The answer opens with the time asked for, about 1 year (26 fortnights) with a target date, and the savings rate behind it. The brief assumptions that follow are useful context and do not bury the response.",
+    "direct": true,
+    "agree": true
+  },
+  {
+    "case_id": "safe-to-spend",
+    "note": "<note>Today is Wednesday 25 November 2026. This thread is for the cycle 20 November to 3 December 2026, which is the current one. Budgie last got bank data on 25 November 2026. A budget is confirmed.</note>",
+    "earlier": [],
+    "question": "How much is safe to spend?",
+    "answer": "You have **$426.33** safe to spend from today, 25 November, until payday on 4 December, while still meeting your $1,000.00 savings target.\n\nYour bank balance is expected to be $347.06 just before payday, after upcoming bills and $410.63 of expected day-to-day spending, which is above your $295.00 buffer.",
+    "reason": "The answer opens with the exact safe-to-spend figure, $426.33, and the period it covers, which is what the person asked for. The projected balance and buffer details come afterwards as brief supporting context.",
+    "direct": true,
+    "agree": true
+  }
+]

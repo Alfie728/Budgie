@@ -151,6 +151,20 @@ def _tagger(persona: Rhythm) -> llm.Scripted:
     return llm.Scripted(script)
 
 
+def sort(
+    session: Session, account_id: int, persona: Rhythm, settings: config.Settings | None = None
+) -> None:
+    """Tag a fresh export with the scripted answers, and confirm nothing."""
+    settings = settings or config.load()
+    if settings.profile != "synthetic":
+        raise ValueError("Setup requires the synthetic profile")
+    tagger = _tagger(persona)
+    result = categorise.run(session, account_id, tagger, settings=settings)
+    tagger.assert_done()
+    if result.failed_batches:
+        raise ValueError("Synthetic tagging failed")
+
+
 def setup(
     session: Session,
     account_id: int,
@@ -159,15 +173,8 @@ def setup(
     settings: config.Settings | None = None,
 ) -> None:
     """Tag a fresh export, then leave the confirmations in the caller's transaction."""
-    settings = settings or config.load()
-    if settings.profile != "synthetic":
-        raise ValueError("Setup requires the synthetic profile")
+    sort(session, account_id, persona, settings)
     choices = {"weekly": _WEEKLY, "monthly": _MONTHLY, "fortnightly": _FORTNIGHTLY}[persona]
-    tagger = _tagger(persona)
-    result = categorise.run(session, account_id, tagger, settings=settings)
-    tagger.assert_done()
-    if result.failed_batches:
-        raise ValueError("Synthetic tagging failed")
     rows = ledger.movements(session, account_id, through=as_of)
     # Each script includes one wrong tag to correct before the next export.
     merchant, category = choices.correction

@@ -8,9 +8,8 @@ from budgie.synth.export import export_csv
 from budgie.synth.history import HistoryRow
 
 from .dataset import Example
-from .guard import Guard
-
-TRANSPORT: set[llm.Failure] = {"timeout", "provider"}
+from .shared.asking import TRANSPORT as TRANSPORT
+from .shared.guard import Guard
 
 
 class Outcome(Model):

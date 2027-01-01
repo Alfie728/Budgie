@@ -12,15 +12,16 @@ import psycopg
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from budgie import config, db, llm, testing
+from budgie import config, llm
 
 from . import mirror
 from .baseline import Baseline, BaselineError
 from .dataset import build
-from .guard import Guard
 from .harness import check
 from .measure import ContractError, Report, compare, contract, measure, split_digest, versions
 from .recordings import ReplayError, record, replay
+from .shared.guard import Guard
+from .shared.world import database
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / ".eval-results"
@@ -28,15 +29,8 @@ RESULTS = ROOT / ".eval-results"
 
 @contextmanager
 def _session(guard: Guard) -> Iterator[Session]:
-    server = guard.settings.test_database_url.get_secret_value()
-    with testing.temporary_database(server) as url:
-        engine = db.engine(url)
-        try:
-            db.migrate(engine)
-            with Session(engine) as session:
-                yield session
-        finally:
-            engine.dispose()
+    with database(guard) as engine, Session(engine) as session:
+        yield session
 
 
 def _execute(command: str, upload: bool, size: Literal[10, 25]) -> int:

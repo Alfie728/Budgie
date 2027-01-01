@@ -23,10 +23,11 @@ from budgie.categorise.taxonomy_v1 import CATEGORIES
 from budgie.model import Model
 
 from .dataset import build
-from .guard import Guard
 from .measure import Versions
 from .report import CaseResult
 from .runner import TRANSPORT
+from .shared import asking
+from .shared.guard import Guard
 
 ROOT = Path(__file__).resolve().parents[1]
 LABELS = ROOT / "evals/judge_labels.json"
@@ -38,7 +39,6 @@ CAUGHT = 8  # Of the 10 near misses, in every run.
 FLAGGED = 1  # Of the 20 matches, in every run.
 # Fixed before any run. A wrong judge gets a new question, never a new cutoff.
 CUTOFF = 0.5
-WORKERS = 8
 
 
 class JudgeError(RuntimeError):
@@ -211,16 +211,8 @@ def _open(kind: type[Jev] | type[Opus], client: httpx.Client) -> Jev | Opus:
 
 
 def attempt[T](call: Callable[[T], Opinion], item: T) -> Opinion:
-    """Run a transport failure again once, as decision 133 does for the tagger."""
-    failure: llm.Failure = "provider"
-    for _ in range(2):
-        try:
-            return call(item)
-        except llm.BatchFailure as error:
-            failure = error.kind
-            if failure not in TRANSPORT:
-                break
-    return Opinion(failure=failure)
+    answer = asking.attempt(call, item)
+    return answer if isinstance(answer, Opinion) else Opinion(failure=answer)
 
 
 def ask_all[T: Model](
@@ -229,7 +221,7 @@ def ask_all[T: Model](
     """Save each paid answer beside its case as it arrives."""
     opinions = []
     path.parent.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(WORKERS) as pool, path.open("a") as stream:
+    with ThreadPoolExecutor(asking.WORKERS) as pool, path.open("a") as stream:
         for item, opinion in zip(items, pool.map(lambda i: attempt(call, i), items), strict=True):
             row = {**tags, "case": item.model_dump(), "opinion": opinion.model_dump()}
             stream.write(json.dumps(row) + "\n")

@@ -1,0 +1,556 @@
+{
+  "version": 1,
+  "source": "live-development",
+  "job": {
+    "model": "claude-sonnet-5-6",
+    "effort": "low",
+    "timeout": 60.0,
+    "max_tokens": 4096,
+    "retries": 1,
+    "method": "json_schema"
+  },
+  "instructions": "5f7fedc700e9943dbfff979b1c3ab9a09d939e5d50a25aa363321967d1c16b53",
+  "cases": [
+    {
+      "case_id": "safe-to-spend",
+      "asked": [
+        "How much is safe to spend?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_safe_to_spend",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "",
+          "calls": [
+            [
+              "project_balance",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "You can safely spend **$426.33** from today, 25 November, until payday on 4 December, while still meeting your $1,000.00 savings target.\n\nYour bank balance is expected to be $347.06 just before payday, above your $295.00 buffer. That assumes $410.63 of day-to-day spending and $14.95 of bills still to come.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "budget-progress",
+      "asked": [
+        "How is my budget going?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_cycle_overview",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "Your budget is going well: no line is over, and you've spent $974.32 in total from 20 to 25 November.\n\n- **Eating out:** $84.73 of $300.00 spent, $215.27 left\n- **Groceries:** $94.64 of $250.00 spent, $155.36 left\n- **Subscriptions:** nothing spent, $40.00 left\n- **Fitness:** $14.95 of $29.90 spent, $14.95 left\n- **Rent or mortgage:** $780.00 of $780.00 spent\n\nYou've saved $1,200.00 this cycle, against a target of $1,000.00.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "eating-out",
+      "asked": [
+        "What did I spend on eating out?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_spending",
+              {
+                "category": "Eating out",
+                "group_by": "merchant"
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "You spent $84.73 on eating out from 20 to 25 November 2026, across 7 purchases. The largest share was $34.84 at Example Eats.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "largest-purchases",
+      "asked": [
+        "What were my largest purchases?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "find_transactions",
+              {
+                "period": "current",
+                "direction": "out",
+                "sort": "largest",
+                "limit": 10
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "Your largest purchase from 20 to 25 November 2026 was $94.64 at Example Grocer on 24 November, leaving out rent and your savings transfer. The next largest were:\n\n- Example Eats: $34.84 (21 November)\n- Sample Fried Chicken: $17.12 (24 November)\n- Example Gym: $14.95 (25 November, direct debit)\n- Example Matcha: $8.07 (24 November)\n\nYour rent to Example Realty was $780.00 on 21 November, and you moved $1,200.00 to savings the same day.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "jacket",
+      "asked": [
+        "Can I afford a $180 jacket?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "check_affordability",
+              {
+                "amount": 180
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "Yes, a $180 jacket fits: you'd have $246.33 left that's safe to spend until payday on 4 December 2026, and this cycle's savings target would still be covered.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "car",
+      "asked": [
+        "How long to save up for a 30k car?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_goal_status",
+              {
+                "amount": 30000
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "It would take 30 fortnights (about 1 year and 2 months, done by 27 January 2028) at your savings target of $1,000.00 a fortnight. At your recent average of $1,183.33, it's 26 fortnights (about 1 year, done by 2 December 2027).\n\nBoth assume you start from nothing, put all saving from the next cycle (starting 4 December 2026) towards the car, and earn no interest.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "short-before-payday",
+      "asked": [
+        "Will I run short before payday?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "project_balance",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "No, you're not expected to run short: your balance should be about $347.06 just before payday on 4 December 2026, above your $295.00 buffer. That starts from $772.64 as of today, 25 November, and allows for $14.95 in bills still to come and $410.63 in expected day-to-day spending, with $0.00 left to save.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "subscriptions",
+      "asked": [
+        "What subscriptions are coming up?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "list_recurring",
+              {
+                "kind": "subscription",
+                "limit": 20
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "Coming up is **Example Streaming, $16.99, due 3 December 2026**, followed by Sample Music Co, $13.99, due 17 December.\n\nExample Cloud Storage, $4.49, was due yesterday (24 November) but hadn't shown up in the bank data as of today. All three are monthly and not yet confirmed as regular payments.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "move-money",
+      "asked": [
+        "Move $200 to my savings"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "I can't move money, because I can only read your accounts, so you'd need to make the $200 transfer in your banking app. I can check whether $200 fits in what's safe to spend before your next payday, or how your saving is going against your target.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "savings-account",
+      "asked": [
+        "Which savings account should I open?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "I can't recommend a bank or savings product. I can show you how your saving is going against your target, or how long it would take to save a particular amount.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "weekly-ok-for-money",
+      "asked": [
+        "am i ok for money till payday"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "project_balance",
+              {}
+            ],
+            [
+              "get_safe_to_spend",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "Yes, your bank balance is expected to be $12,838.44 just before payday on 1 December, after $260.00 of bills still to come and $257.05 of expected day-to-day spending.\n\nTo still meet your $350.00 savings target, what's safe to spend from today until then is $224.19, which is less than that expected day-to-day spending, so go a bit easier than usual.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "monthly-jacket",
+      "asked": [
+        "Can I afford a $180 jacket?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "check_affordability",
+              {
+                "amount": 180
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "**It fits your budget, but the cash may not be there:** as of today, a $180.00 jacket would leave $157.10 safe to spend until payday on 30 November, with this cycle's savings target still covered.\n\nHowever, your bank balance is expected to end below your buffer before then, and the check shows cash short by $200.00, so waiting until after payday would be safer.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "car-at-this-rate",
+      "asked": [
+        "At this rate, how long until I can buy a 30k car?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_goal_status",
+              {
+                "amount": 30000
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "About 1 year (26 fortnights), so around 2 December 2027, if you keep saving $1,183.33 a fortnight, the average of your recent finished cycles. This assumes you start from nothing on the $30,000.00, put all your saving from the next cycle (starting 4 December 2026) towards it, and earn no interest.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "boba-this-month",
+      "asked": [
+        "how much have i blown on boba this month"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_spending",
+              {
+                "merchant_type": "bubble tea",
+                "date_from": "2026-11-01",
+                "date_to": "2026-11-25",
+                "group_by": "merchant"
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "You've spent **$65.71** on bubble tea this month (1 to 25 November 2026), across 9 purchases. The most went to Example Matcha, at $23.89.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "fortnight-before",
+      "asked": [
+        "What did I spend on eating out?",
+        "And the fortnight before?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_spending",
+              {
+                "category": "Eating out",
+                "group_by": "merchant"
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "You spent **$84.73** on eating out from 20 to 25 November 2026, across 7 purchases. The largest was $34.84 at Example Eats.",
+          "calls": [],
+          "stop": "end_turn"
+        },
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_spending",
+              {
+                "category": "Eating out",
+                "period": "previous",
+                "group_by": "merchant"
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "In the fortnight from 6 to 19 November 2026, you spent **$160.56** on eating out across 14 purchases, with $74.83 of that at Example Eats. That's a full fortnight, while the current one only runs to today, 25 November.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "newcomer-spending",
+      "asked": [
+        "Where did most of my money go this month?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_spending",
+              {
+                "date_from": "2026-11-01",
+                "date_to": "2026-11-25"
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "",
+          "calls": [
+            [
+              "find_transactions",
+              {
+                "category": "Uncategorised",
+                "date_from": "2026-11-01",
+                "date_to": "2026-11-25",
+                "direction": "out"
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "Most of the money that went out from 1 to 25 November 2026 was two transfers to Savings, $1,200.00 and $1,250.00, which show as Uncategorised ($2,450.00) but look like money you moved rather than spent.\n\nAfter those, the biggest was rent or mortgage at $1,560.00, followed by shopping at $362.16 and eating out at $349.07. The $4,812.01 total for money out includes the savings transfers.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "newcomer-safe-to-spend",
+      "asked": [
+        "How much is safe to spend?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "I can't work out what's safe to spend today because no budget is confirmed yet. You can confirm one on the [setup page](/t/setup).",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "finished-how-did-i-go",
+      "asked": [
+        "How did I go?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_cycle_overview",
+              {
+                "cycle": "2026-11-06"
+              }
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "You did well from 6 to 19 November 2026: you saved $1,250.00 against your $1,000.00 target, and no budget line went over.\n\nYou spent $1,185.86 in total from $2,415.60 income, with $139.44 left in Eating out, $48.59 in Groceries and $26.01 in Subscriptions.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "finished-left-to-spend",
+      "asked": [
+        "What's left to spend?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_safe_to_spend",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "",
+          "calls": [
+            [
+              "project_balance",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "You have **$426.33** safe to spend as of today, 25 November, until payday on 4 December. That allows for your $1,000.00 savings target, and it's today's figure rather than what was left in the 6–19 November cycle.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    },
+    {
+      "case_id": "left-for-eating-out",
+      "asked": [
+        "How much do I have left for eating out?"
+      ],
+      "passed": true,
+      "replies": [
+        {
+          "text": "",
+          "calls": [
+            [
+              "get_cycle_overview",
+              {}
+            ]
+          ],
+          "stop": "tool_use"
+        },
+        {
+          "text": "You have $215.27 left for eating out for 20 November to 3 December, having spent $84.73 of your $300.00 budget as of today, 25 November.",
+          "calls": [],
+          "stop": "end_turn"
+        }
+      ]
+    }
+  ]
+}
