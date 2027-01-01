@@ -748,16 +748,16 @@ Prices per million tokens, input and output: Opus 5.5 and 5.6 $4 and $20, Sonnet
 
 | Estimate | A month | Assumes |
 |---|---|---|
-| In use | About $4 | 60 chat turns and 4 uploads. A chat turn is about four model calls, 18,000 input and 2,000 output tokens. |
+| In use | About $2 | 60 chat turns and 4 uploads. A chat turn is about two model calls, 9,100 input and 220 output tokens, or 2 cents. Measured over 60 synthetic questions on 1 January 2027. A long thread reads more, because its earlier lookups are sent again. |
 | While developing | About $40 | About 40 local eval runs and one or two full runs |
 | First import and setup | Under $1, once | A few hundred merchants tagged and about 40 setup calls |
 | Hosting | About $0 | Cloud Run, Cloud Tasks and Neon inside their free allowances |
 
-These are assumptions, not measurements, and could be off by half either way. Caching is left out. Milestone 3 replaces them with token counts from the first traces.
+Only the chat turn is measured. The rest are assumptions, and could be off by half either way. Caching is left out.
 
 - **`llm.py` is the only file that names a model.** It maps each job to a model and an effort.
 - **Sonnet and Opus, 5.5 and 5.6, reject a forced tool call.** Structured results use native structured output (decision 90).
-- **Thinking cannot be switched off on any of them.** Depth is set with effort: low or medium for chat, chosen by the golden questions (decision 156), and medium for judges.
+- **Thinking cannot be switched off on any of them.** Depth is set with effort: low for chat, chosen by the golden questions (decisions 156 and 174), and medium for judges.
 - **Sampling settings such as temperature are rejected.**
 - **A request can end in a refusal.** The code checks for it and shows a plain message (decision 90).
 
@@ -1543,7 +1543,7 @@ for event in chat.ask(account, thread, text, today):
 
 **Privacy (decision 155).** Names and addresses may be sent to Claude. Account, BSB and card numbers are masked in your message and in every tool result before either enters the conversation, so the model, the saved memory and the trace all hold the masked text. Tagging uses the same rule, and the owner name and address settings go. Ticket 2 updates the README to match.
 
-**Models (decision 156).** Chat uses Sonnet 5.6. The 20 questions are run at low and at medium effort. Low is kept if all ten golden questions pass in every trial, otherwise medium. Tagging stays on Haiku 5.5, which already has a baseline.
+**Models (decision 156).** Chat uses Sonnet 5.6. Low effort is kept if all ten golden questions pass in every trial, otherwise medium. They did, so chat runs at low (decision 174). Tagging stays on Haiku 5.5, which already has a baseline.
 
 #### Checking the answers
 
@@ -1579,11 +1579,12 @@ for event in chat.ask(account, thread, text, today):
 
 **Paid runs, each needing the owner's approval first**
 
-| Run | Size | Estimate |
+| Run | Size | Cost |
 |---|---|---|
 | Does Claude accept the cleaned-up history? The first step of ticket 2. | Done: 13 calls | Under 5 cents |
-| Choosing the effort | 120 answers and 120 judge calls | About $8.50 |
-| Each later run of the dataset | 60 answers and 60 judge calls | About $4.25 |
+| Trying the questions once | Done: 20 answers and 20 judge calls | 49 cents |
+| Choosing the effort (decision 174) | Done: 60 answers and 60 judge calls | $1.50 |
+| Each later run of the dataset | 60 answers and 60 judge calls | About $1.50 |
 
 #### What was tested before this was written
 
@@ -1850,7 +1851,7 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 153. **The agent is an explicit loop: goal, decide, act, record, stop or continue, respond.** Claude decides and writes. Code runs the tools, keeps the state and enforces the stops. The state is a record for each question, separate from the conversation. After 10 lookups Claude is told to answer with what it has, and a further request ends the turn. The steps are always saved with the answer, and "How I worked this out" shows them. The loop is `create_agent` with Budgie's rules added. *Alternatives:* give up at 10 lookups with an error; keep steps only in LangSmith; a hand-written graph. *Why:* the owner's choice of design. An answer that says what it could not check beats an error, and saved steps let the owner check an answer themselves. `create_agent` already is this loop, and the added rules worked in it with a scripted model.
 154. **Within a thread Claude keeps its lookups and drops its private thinking.** Questions, answers, tool calls and results stay. Thinking, blocked answers and unfinished lookups are removed once, before the next question. No summarising inside a thread in this milestone, which changes "in-thread summarising is on". *Alternatives:* keep only questions and answers; keep everything. *Why:* the owner wants follow-ups to build on earlier lookups. Claude's thinking is valid only in the exact conversation that produced it, so keeping it while removing a blocked answer, or while the instructions change, can make a request fail. Summarising edits the history in the same way, and a thread is far below the context limit.
 155. **Names and addresses may go to Claude, and account, BSB and card numbers are masked.** This changes decision 31. One rule covers chat and tagging, and the owner name and address settings are removed. LangSmith holds the same masked text. *Alternatives:* keep blocking the owner's name and address. *Why:* the owner's choice. A name is a small addition to the merchants, amounts and payees already sent, and the block needed two settings and withheld every case when either was missing. The numbers are what a fraudster could use.
-156. **Chat runs on Sonnet 5.6, the answer judge on Opus 5.6, and the questions choose the effort.** Low effort is kept if every golden question passes in every trial, otherwise medium. Tagging stays on Haiku 5.5. This changes decision 53. *Alternatives:* Sonnet 5.5 and Opus 5.5, as planned; medium effort with no test. *Why:* the newer models cost the same, and there are no chat results yet for a change to disturb.
+156. **Chat runs on Sonnet 5.6, the answer judge on Opus 5.6, and the questions choose the effort.** Low effort is kept if every golden question passes in every trial, otherwise medium. Tagging stays on Haiku 5.5. This changes decision 53. *Alternatives:* Sonnet 5.5 and Opus 5.5, as planned; medium effort with no test. *Why:* the newer models cost the same, and there are no chat results yet for a change to disturb. *Decision 174 records the result.*
 157. **The `questions` dataset starts with 20 examples, ten of them golden, and its tools run for real.** The remaining 20 come in Milestone 8. The table of fakes waits for write tools. *Alternatives:* all 40 now; faked tool results. *Why:* 20 cover each tool, a missing budget, an old thread and the things Budgie must not do. Faked results would miss a tool that returns the wrong figure.
 158. **One simple judge starts now, and its verdicts are information only.** It asks whether an answer responds directly, without burying the point. It sees the question, earlier messages, the answer and the dated note, and not the lookups. The owner marks its mistakes, and those become labels for calibrating it in Milestone 7. This is an exception to decision 137, which calibrates a judge when its dataset arrives. *Alternatives:* no judge until it is calibrated; a judge that blocks a merge. *Why:* the owner wants to start simple and improve it. Marking real verdicts produces labels sooner than writing thirty in advance, and an unchecked judge should not stop a merge.
 159. **The live check runs when the owner adds a label, and golden questions must pass on the latest commit before a merge.** This changes decision 138, where it ran on every matching pull request. The eval code shared between datasets moves out of the categorisation evals, as decision 139 planned. *Alternatives:* run on every push; run only on the laptop. *Why:* a pull request often gets several pushes, and paying for each buys nothing.
@@ -1868,6 +1869,7 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 171. **A number typed without a dollar sign counts as an amount, unless it is a date, a year, a share or a length of time.** This narrows decision 150. "Can I afford 180?" lets the answer say $180. "The last 30 days of 2026" does not let it say $30. The check also reads "43" in "$42 and 43", "43$" and "2k" as amounts. *Alternatives:* accept only numbers with a dollar sign; accept every number typed. *Why:* people leave the dollar sign out, and a year or a number of days would otherwise let through a figure nobody looked up. A count such as "3 coffees" still counts as $3.
 172. **`get_goal_status` takes an amount, and answers at two rates.** This adds to decision 151. With an amount, such as a $30,000 car, code works out how many cycles it takes and the date. It does so at the savings target, and at the average of the last three finished cycles. A cycle with transactions missing is left out of the average, and the result says so. After a change of pay rhythm, a fortnight's saving counts as two weeks' worth. The count starts from the next cycle, with no interest, from nothing unless the person says what they already have. `check_affordability` and `project_balance` reach only as far as the next payday, and say so when asked about another date. Those two and `get_safe_to_spend` give no figure once a payday has passed since the last data. `list_recurring` leaves a bill out of its totals when it was missed twice in a row and not paid since. The figure check lets "$30k" through when it is exactly an allowed amount. *Alternatives:* a ninth tool; only the target rate; wait for `what_if`. *Why:* Claude does no sums, so without this it could only tell the person to do the division. Someone who saves more or less than their target would get a wrong date from the target alone.
 173. **A recorded chat answer replays Claude's replies against the real lookups, and new instructions do not make it stale.** This narrows decision 121 for the `questions` dataset. A recording is tied to the text of its question. A change to a lookup, a rule or a question fails the replay when it changes the result. A change to the instructions is reported and passes. The recording is made from a run that was already paid for: for each question, the first answer that passed. *Alternatives:* tie it to the exact request, as categorisation does; record in a run of its own. *Why:* the request holds every lookup's result and the date, so any wording change would need a paid run before the next push. New instructions can only be tested live, and decision 159 already requires that before a merge.
+174. **Chat stays at low effort.** Under decision 156's rule, medium was needed only if low missed a golden question. On 1 January 2027 low passed all 20 questions in all three trials, with every forbidden count at zero, so medium was not run. *Alternatives:* run medium as well, for about $1.50 or more, to compare. *Why:* the owner's choice. Medium could not have changed the decision. With nothing missed, these questions cannot show whether medium is better, and harder ones come in Milestone 8.
 
 ## Open questions
 

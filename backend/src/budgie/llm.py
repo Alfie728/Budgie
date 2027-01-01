@@ -125,7 +125,7 @@ class Job(Model):
 
 
 TAGGING = Job(model="claude-haiku-5-5")
-# Low until the 20 questions have been run at both efforts (decision 156).
+# Low passed every golden question in every trial (decision 174).
 CHAT = Job(model="claude-sonnet-5-6", timeout=60.0, retries=1)
 # Evals only. Medium is the model's default effort, set here so a change shows in the version.
 JUDGE = Job(model="claude-opus-5-5", effort="medium", timeout=120.0)

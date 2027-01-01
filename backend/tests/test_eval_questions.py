@@ -219,6 +219,11 @@ def edit(path: Path, case_id: str, **changes: Any) -> None:
     path.write_text(json.dumps(data))
 
 
+def test_the_recorded_answers_still_replay(place: World) -> None:
+    """The live answers in the repo, on every push and with no key."""
+    recordings.replay(place)
+
+
 def test_a_kept_run_replays_through_the_real_lookups(place: World, kept: Path) -> None:
     assert recordings.replay(place, kept)
 

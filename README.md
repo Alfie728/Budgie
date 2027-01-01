@@ -80,13 +80,26 @@ Code checks that the right lookup was made, with the right dates and filters, an
 | `make questions LIVE=1` | Paid. Asks all 20 three times and saves each answer under `backend/.eval-results/questions/`. `EFFORT=medium` and `TRIALS=1` change the run. |
 | `make judge-review` | Free. Shows what the judge said about the last run, for you to agree or disagree with. |
 
+**First run, 1 January 2027,** on Claude Sonnet 5.6 at low effort, three trials of all 20:
+
+| Measure | Result |
+|---|---|
+| Golden questions passed | 10 of 10 in each trial |
+| Other questions passed | 10 of 10 in each trial |
+| Forbidden answers | 0 |
+| Answers the judge called direct | 60 of 60 |
+| Time for an answer | 3.1 seconds in the middle, 8.9 at the longest |
+| Cost | $1.50 for 60 answers and 60 judge calls |
+
+The questions were written by the same agent that built the chat, and one right answer was widened after a trial run. So this shows that nothing is broken, not how the chat does on questions nobody planned for.
+
 - **The judge** says whether each answer is direct, without burying the point (decision 158). Nobody has checked it yet, so it never fails a run. `make judge-review` shows every answer it failed and five random ones it passed, and saves your replies as labels.
 - **From `backend/`,** `uv run --env-file ../.env python -m evals.questions` also has `keep`, which makes a finished run the recording that is replayed on every push, and `compare`, which puts a later run beside an earlier one.
 - **A replay uses Claude's recorded replies with the real lookups.** It fails when a lookup, a rule or a question changes what happens. New instructions for Claude do not fail it, because only a live run can test them (decision 173).
 
 ## Categorisation evals
 
-With the test Postgres server running (`make db`), use `make replay` to check 40 synthetic development cases offline. The same check runs in `make test` and CI. It needs no keys. It imports a fresh account for each batch and passes replies through the application's validation and saving path. Missing, stale, invalid and unused recordings fail locally. Replay never updates a recording or measures accuracy (decisions 77 and 121).
+With the test Postgres server running (`make db`), use `make replay` to check 40 synthetic development cases and the 20 chat questions offline. The same check runs in `make test` and CI. It needs no keys. For the categorisation cases it imports a fresh account for each batch and passes replies through the application's validation and saving path. Missing, stale, invalid and unused recordings fail locally. Replay never updates a recording or measures accuracy (decisions 77 and 121).
 
 Run `make eval-check` to test the scorer offline. The answer key must pass all 120 cases. A second script must miss just the ten cases deliberately changed. These checks also run before every live command.
 
