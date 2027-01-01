@@ -121,8 +121,9 @@ override EVAL_FLAGS += --upload
 endif
 
 .PHONY: replay eval-check eval record contract eval-sync
-eval-check: ## Verify the answer key and ten planted mistakes offline
+eval-check: ## Verify both answer keys and their planted mistakes offline
 	uv run --directory backend --no-env-file python -m evals check
+	uv run --directory backend --no-env-file python -m evals.questions check
 
 override EVAL_SIZE :=
 ifeq ($(origin CALL_SIZE):$(CALL_SIZE),command line:25)
@@ -131,12 +132,28 @@ endif
 
 replay: ## Replay synthetic smoke cases offline against the test Postgres server
 	uv run --directory backend --no-env-file python -m evals replay
+	uv run --directory backend --no-env-file python -m evals.questions replay
 
 eval: ## Measure the synthetic development split with explicit LIVE=1
 	$(UV_RUN) python -m evals development $(EVAL_FLAGS) $(EVAL_SIZE)
 
 eval-sync: ## Mirror the synthetic dataset with explicit UPLOAD=1
 	$(UV_RUN) python -m evals sync $(EVAL_FLAGS)
+
+# Low or medium effort, and one trial while developing: `make questions EFFORT=low TRIALS=1`.
+override QUESTION_FLAGS :=
+ifeq ($(origin EFFORT),command line)
+override QUESTION_FLAGS += --effort "$(EFFORT)"
+endif
+ifeq ($(origin TRIALS),command line)
+override QUESTION_FLAGS += --trials "$(TRIALS)"
+endif
+.PHONY: questions judge-review
+questions: ## Count the calls for the 20 chat questions, or ask them with explicit LIVE=1
+	$(UV_RUN) python -m evals.questions run $(EVAL_FLAGS) $(QUESTION_FLAGS)
+
+judge-review: ## Agree or disagree with what the judge said about the last run
+	$(UV_RUN) python -m evals.questions review
 
 .PHONY: judge-check
 judge-check: ## Count the calls to calibrate the judge, or run it with explicit LIVE=1

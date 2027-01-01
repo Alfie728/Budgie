@@ -3,7 +3,7 @@
 import hashlib
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -129,6 +129,9 @@ TAGGING = Job(model="claude-haiku-5-5")
 CHAT = Job(model="claude-sonnet-5-6", timeout=60.0, retries=1)
 # Evals only. Medium is the model's default effort, set here so a change shows in the version.
 JUDGE = Job(model="claude-opus-5-5", effort="medium", timeout=120.0)
+# Evals only: whether an answer is direct (decision 158). It has its own job because a change
+# to JUDGE would end that judge's calibration.
+ANSWER_JUDGE = Job(model="claude-opus-5-6", effort="medium", timeout=120.0)
 JEV = "jev-1.16.0"  # TypeSafe's model. Synthetic data only (decision 134).
 UNIDENTIFIED = Proposal(name="Unidentified merchant", definition="Business activity unknown")
 
@@ -252,10 +255,22 @@ def _invoke(
     return reply
 
 
-def ask[T: Model](key: SecretStr, job: Job, system: str, content: str, schema: type[T]) -> T:
-    """One untraced structured call for the evals. The caller guards the profile."""
+def ask[T: Model](
+    key: SecretStr,
+    job: Job,
+    system: str,
+    content: str,
+    schema: type[T],
+    spent: Callable[[int, int], None] | None = None,
+) -> T:
+    """One untraced structured call for the evals. The caller guards the profile.
+
+    `spent` is told the input and output tokens, even when the reply cannot be used.
+    """
     with _provider():
         raw = _invoke(key, job, system, [{"role": "user", "content": content}], schema)
+        if spent and (usage := getattr(raw, "usage_metadata", None)):
+            spent(usage["input_tokens"], usage["output_tokens"])
         if failure := stop_failure(raw.response_metadata.get("stop_reason")):
             raise BatchFailure(failure)
         return schema.model_validate_json(_answer_text(raw.content))

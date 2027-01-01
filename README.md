@@ -67,6 +67,23 @@ The paid evals send invented rows only, to Anthropic, LangSmith and TypeSafe.
 - **Names and addresses are sent** when they are in a transaction or in what you type (decision 155).
 - **Your files stay here.** A statement is read in memory, and only its transaction rows are kept.
 
+## The 20 chat questions
+
+Twenty questions check the chat from end to end, such as "Can I afford a $180 jacket?" (decision 157). Claude answers, and the lookups run for real on made-up people in a throwaway database. Ten are golden, which means they must pass every time. They cover each lookup once, and two things Budgie must not do: move money and recommend an account.
+
+Code checks that the right lookup was made, with the right dates and filters, and that the right figure is in the answer. Three things are counted and must stay at zero: a figure that was neither looked up nor typed, a claim to have changed something, and a bank or product named as a recommendation.
+
+| Command | Effect |
+|---|---|
+| `make eval-check` | Free. All 20 right answers must pass, and ten planted mistakes must fail. |
+| `make questions` | Free. Says how many calls a live run would make. |
+| `make questions LIVE=1` | Paid. Asks all 20 three times and saves each answer under `backend/.eval-results/questions/`. `EFFORT=medium` and `TRIALS=1` change the run. |
+| `make judge-review` | Free. Shows what the judge said about the last run, for you to agree or disagree with. |
+
+- **The judge** says whether each answer is direct, without burying the point (decision 158). Nobody has checked it yet, so it never fails a run. `make judge-review` shows every answer it failed and five random ones it passed, and saves your replies as labels.
+- **From `backend/`,** `uv run --env-file ../.env python -m evals.questions` also has `keep`, which makes a finished run the recording that is replayed on every push, and `compare`, which puts a later run beside an earlier one.
+- **A replay uses Claude's recorded replies with the real lookups.** It fails when a lookup, a rule or a question changes what happens. New instructions for Claude do not fail it, because only a live run can test them (decision 173).
+
 ## Categorisation evals
 
 With the test Postgres server running (`make db`), use `make replay` to check 40 synthetic development cases offline. The same check runs in `make test` and CI. It needs no keys. It imports a fresh account for each batch and passes replies through the application's validation and saving path. Missing, stale, invalid and unused recordings fail locally. Replay never updates a recording or measures accuracy (decisions 77 and 121).

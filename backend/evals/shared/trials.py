@@ -9,7 +9,8 @@ from budgie.model import Model
 
 # These two stay in the category report. The published baseline is tied to that
 # file's exact contents, and a change there would end every comparison with it.
-from ..report import TRIALS, Coverage
+from ..report import TRIALS as TRIALS
+from ..report import Coverage as Coverage
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,10 +51,11 @@ def coverage(rates: Sequence[float]) -> Coverage | None:
 
 
 class Comparison(Model):
+    """A later run beside an earlier one. The floor always comes from the earlier run."""
+
     reference_floor: float
     mean: float
     coverage_pass: bool
     golden_pass: bool | None
     forbidden_clear: bool
-    saved_all: bool
     sometimes: int

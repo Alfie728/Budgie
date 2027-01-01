@@ -15,7 +15,6 @@ from .guard import Guard
 from .report import TRIALS, Coverage, Trial, coverage, grade, summarise
 from .runner import TRANSPORT, observe
 from .shared import trials as shared
-from .shared.trials import Comparison
 
 
 class Versions(Model):
@@ -125,6 +124,10 @@ def measure(
     with (directory / "report.json").open("x") as stream:
         stream.write(report.model_dump_json(indent=2) + "\n")
     return report
+
+
+class Comparison(shared.Comparison):
+    saved_all: bool
 
 
 def compare(reference: Report, candidate: Report) -> Comparison:
