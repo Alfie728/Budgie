@@ -116,7 +116,8 @@ CASES = (
                 inputs={"sort": ("largest",), "direction": ("out", None), "text": (None,)},
             ),
         ),
-        figures=("$2,499.00", "$780.00"),
+        # The largest ever, or this fortnight with and without rent.
+        figures=("$2,499.00", "$780.00", "$94.64"),
         calls=(("find_transactions", {"sort": "largest", "direction": "out"}),),
         answer="Your largest was $2,499.00 at Example Electronics on 19 March 2026.",
     ),
