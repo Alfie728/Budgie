@@ -12,6 +12,7 @@ from langsmith import Client, schemas
 from evals import mirror
 from evals.__main__ import ROOT, main
 from evals.dataset import Dataset, build
+from evals.shared import upload
 
 
 def full() -> Dataset:
@@ -28,7 +29,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setenv("BUDGIE_PROFILE", "synthetic")
     monkeypatch.setenv("LANGSMITH_API_KEY", "dummy")
     fake: MagicMock = create_autospec(Client, instance=True)
-    monkeypatch.setattr(mirror, "Client", lambda **kwargs: fake)
+    monkeypatch.setattr(upload, "Client", lambda **kwargs: fake)
     dataset_id = uuid4()
     fake.read_dataset.return_value.id = dataset_id
     fake.create_dataset.return_value.id = dataset_id

@@ -1,6 +1,5 @@
 """Live synthetic checks. Keep individual answers out of the report."""
 
-import hashlib
 from collections import defaultdict
 from pathlib import Path
 from typing import Literal
@@ -15,6 +14,8 @@ from .dataset import Dataset, Example, calls
 from .guard import Guard
 from .report import TRIALS, Coverage, Trial, coverage, grade, summarise
 from .runner import TRANSPORT, observe
+from .shared import trials as shared
+from .shared.trials import Comparison
 
 
 class Versions(Model):
@@ -32,24 +33,15 @@ def versions(data: Dataset, size: Literal[10, 25] = 10) -> Versions:
         llm.MerchantType(slug=slug, name=name, definition=definition)
         for slug, name, definition in sorted(TYPES)
     ]
-    root = Path(__file__).resolve().parents[1]
-    digest = hashlib.sha256()
-    for folder in ("evals", "src/budgie", "migrations"):
-        for path in sorted((root / folder).rglob("*.py")):
-            digest.update(path.relative_to(root).as_posix().encode())
-            digest.update(path.read_bytes())
-    digest.update((root / "uv.lock").read_bytes())
-    scorer = hashlib.sha256()
-    for name in ("score.py", "report.py"):
-        scorer.update((root / "evals" / name).read_bytes())
+    folder = Path(__file__).parent
     return Versions(
-        scorer=scorer.hexdigest(),
+        scorer=shared.files_digest(folder / name for name in ("score.py", "report.py")),
         call_size=size,
         review_cutoff=config.load().review_cutoff,
         dataset=data.version,
         prompt_schema=llm.request_digest(llm.Request(cases=[], types=types)),
         job=llm.TAGGING,
-        implementation=digest.hexdigest(),
+        implementation=shared.code_digest(),
     )
 
 
@@ -81,7 +73,7 @@ class Report(Model):
 
 
 def split_digest(examples: tuple[Example, ...]) -> str:
-    return hashlib.sha256("\n".join(e.model_dump_json() for e in examples).encode()).hexdigest()
+    return shared.cases_digest(examples)
 
 
 def measure(
@@ -127,22 +119,12 @@ def measure(
         coverage=coverage(trials),
         golden_pass=all(golden) if golden else None,
         forbidden_clear=not any(any(t.forbidden.values()) for t in trials),
-        sometimes=sum(len(v) == TRIALS and any(v) and not all(v) for v in passes.values()),
+        sometimes=len(shared.sometimes(passes)),
         saved_all=all(t.saved_all for t in trials),
     )
     with (directory / "report.json").open("x") as stream:
         stream.write(report.model_dump_json(indent=2) + "\n")
     return report
-
-
-class Comparison(Model):
-    reference_floor: float
-    mean: float
-    coverage_pass: bool
-    golden_pass: bool | None
-    forbidden_clear: bool
-    saved_all: bool
-    sometimes: int
 
 
 def compare(reference: Report, candidate: Report) -> Comparison:

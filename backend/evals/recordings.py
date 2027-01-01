@@ -11,6 +11,8 @@ from budgie.model import Model
 from .dataset import Example, build, calls
 from .guard import Guard
 from .runner import Outcome, observe
+from .shared.archive import ReplayError as ReplayError
+from .shared.archive import load, save
 
 DIRECTORY = Path(__file__).parent / "recordings"
 FILENAME = "categorisation.json"
@@ -26,10 +28,6 @@ class Archive(Model):
     version: Literal[1]
     source: Literal["scripted", "live-development"]
     batches: tuple[Recording, ...]
-
-
-class ReplayError(RuntimeError):
-    """A local recording cannot reproduce the development request."""
 
 
 def _checked(results: tuple[Outcome, ...]) -> llm.Batch | llm.Failure:
@@ -58,12 +56,7 @@ class _Playback:
 
 def replay(session: Session, directory: Path = DIRECTORY) -> list[Outcome]:
     Guard(config.load())
-    try:
-        if set(directory.glob("*.json")) != {directory / FILENAME}:
-            raise ReplayError("Missing or unused recording")
-        archive = Archive.model_validate_json((directory / FILENAME).read_bytes())
-    except (ValueError, OSError):
-        raise ReplayError("Invalid recording") from None
+    archive = load(directory / FILENAME, Archive)
     batches = tuple(calls(build().smoke))
     if len(batches) != len(archive.batches):
         raise ReplayError("Missing or unused batch")
@@ -111,7 +104,4 @@ def record(session: Session, *, upload: bool = False) -> None:
     model = llm.Live(guard.settings, upload=upload)
     batches = tuple(capture(session, batch, model) for batch in calls(build().smoke))
     archive = Archive(version=1, source="live-development", batches=batches)
-    DIRECTORY.mkdir(exist_ok=True)
-    temporary = DIRECTORY / (FILENAME + ".tmp")
-    temporary.write_text(archive.model_dump_json(indent=2) + "\n")
-    temporary.replace(DIRECTORY / FILENAME)
+    save(DIRECTORY / FILENAME, archive)
