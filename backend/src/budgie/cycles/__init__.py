@@ -1,6 +1,7 @@
 """Versioned cycle settings. Starts are inclusive, ends exclusive (decision 112)."""
 
 from datetime import date
+from fractions import Fraction
 
 from pydantic import NonNegativeInt
 from sqlalchemy import BigInteger, ForeignKey, ForeignKeyConstraint, func, select
@@ -32,6 +33,12 @@ class Cycle(Model):
     start: date
     end: date
     settings: Settings
+
+    @property
+    def part(self) -> Fraction:
+        """How much of a full cycle this is. Only a transition cycle is less than 1."""
+        full = self.settings.schedule().containing(self.start)
+        return Fraction((self.end - self.start).days, (self.end - full).days)
 
     def share(self, cents: int) -> int:
         """Prorate a transition cycle by actual days, including leap days."""

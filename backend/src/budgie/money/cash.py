@@ -64,7 +64,7 @@ def project(
         }
         categories = period.categories
         for item in report.items:
-            if not item.confirmed or item.needs_review or not item.category:
+            if not item.accepted or not item.category:
                 continue
             slug = categories.get(item.category)
             if not slug:

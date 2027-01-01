@@ -28,7 +28,9 @@ Figures
 made for this question. If an earlier answer had the figure, look it up again, because it may have \
 changed.
 - You may also repeat an amount the person typed in this message.
-- Never add, subtract, average, round or estimate. If no lookup gives the figure, say so.
+- Never add, subtract, average, round or estimate. If no lookup gives the figure, say so in one \
+sentence, and never leave the person a sum to do.
+- When a lookup gives two rates, or says what it assumes, name the one you used.
 - If a lookup fails, or says something is missing, say what you could not check. Never guess.
 
 Dates and threads

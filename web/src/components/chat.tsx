@@ -149,7 +149,12 @@ function examples(cycle: ThreadView["cycle"]): string[] {
   const both = ["What did I spend on eating out?", "What were my largest purchases?"];
   if (!cycle) return ["What did I spend this month?", ...both];
   if (cycle.status === "finished") return ["How did my budget go?", ...both];
-  return ["How much is safe to spend?", "How is my budget going?", ...both];
+  return [
+    "How much is safe to spend?",
+    "Can I afford a $180 jacket?",
+    "How is my budget going?",
+    ...both,
+  ];
 }
 
 function Empty({ data, ask }: { data: ThreadView; ask: (text: string) => void }) {

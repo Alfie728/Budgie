@@ -120,3 +120,108 @@ class SafeToSpend(Result):
     how_worked_out: HowWorkedOut | None = None
     cash_check: CashCheck | None = None
     warning: str | None = None
+
+
+class Affordability(Result):
+    today: date
+    # Repeated, so that a misread amount can be seen.
+    amount: str
+    affordable: Literal["yes", "no", "in_budget_but_cash_is_short"] | None = None
+    left_after: str | None = None
+    short_by: str | None = None
+    already_overspent_by: str | None = None
+    until_payday: date | None = None
+    effect_on_savings: str | None = None
+    # How far under the buffer the bank balance would end.
+    cash_short_by: str | None = None
+    warning: str | None = None
+
+
+RateName = Literal["savings target", "average of recent finished cycles"]
+
+
+class PastCycle(Model):
+    first_day: date
+    last_day: date
+    saved: str
+    target: str
+    target_met: bool
+
+
+class Pace(Model):
+    """How long an amount takes at one rate of saving."""
+
+    rate: RateName
+    saved_each_cycle: str
+    takes: str
+    done_by: date | None = None
+
+
+class GoalStatus(Result):
+    today: date
+    first_day: date | None = None
+    last_day: date | None = None
+    saved: str | None = None
+    savings_target: str | None = None
+    still_to_save: str | None = None
+    recent_finished_cycles: tuple[PastCycle, ...] = ()
+    amount: str | None = None
+    already_saved: str | None = None
+    amount_to_save: str | None = None
+    how_long: tuple[Pace, ...] = ()
+    assumes: str | None = None
+
+
+class HoldBack(Model):
+    line: str
+    amount: str
+
+
+class BalanceProjection(Result):
+    today: date
+    until_payday: date | None = None
+    # From the newest transaction, so as old as `as_of`.
+    last_known_balance: str | None = None
+    bills_still_to_come: str | None = None
+    still_to_save: str | None = None
+    day_to_day_spending_expected: str | None = None
+    expected_balance: str | None = None
+    buffer: str | None = None
+    falls_short_by: str | None = None
+    # Spending that could wait, and what it would not cover.
+    could_hold_back: tuple[HoldBack, ...] = ()
+    still_short_after_that: str | None = None
+
+
+RecurringKind = Literal["income", "bill", "subscription"]
+
+
+class RecurringItem(Model):
+    name: str
+    kind: RecurringKind
+    how_often: str
+    usual_amount: str
+    last_paid: date
+    next_due: date | None = None
+    due_but_not_seen_yet: date | None = None
+    new_price: str | None = None
+    missed_in_a_row: int | None = None
+    confirmed: bool
+
+
+class RecurringList(Model):
+    # How many there are, before the list was cut short.
+    count: int
+    items: tuple[RecurringItem, ...]
+
+
+class RecurringItems(Result):
+    today: date
+    regular: RecurringList | None = None
+    # Every bill and subscription in `regular`, listed or not, spread evenly over the year.
+    total_a_month: str | None = None
+    total_a_year: str | None = None
+    # Missed more than once in a row. Not in the totals.
+    may_have_stopped: RecurringList | None = None
+    # A pattern nobody has confirmed is a bill, such as a weekly coffee. Not in the totals.
+    looks_regular_but_not_confirmed: RecurringList | None = None

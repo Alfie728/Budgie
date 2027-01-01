@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from budgie import accounts, categorise, ledger
-from budgie.cycles.calendar import DAY, Interval, Schedule, month
+from budgie.cycles.calendar import DAY, PER_YEAR, Interval, Schedule, month
 from budgie.model import Model
 
 from .tables import Recurring
@@ -34,6 +34,20 @@ class Item(Schedule):
     tolerance: int
     confirmed: bool = False
     needs_review: bool = False
+
+    @property
+    def accepted(self) -> bool:
+        """Someone confirmed it, and nothing since has put it in doubt."""
+        return self.confirmed and not self.needs_review
+
+    def missed_since(self, paid: date) -> int:
+        """How many due dates have gone by unpaid after `paid`."""
+        return sum(due > paid for due in self.missed)
+
+    @property
+    def a_year(self) -> int:
+        """What it comes to in a year, at its newest price."""
+        return (self.new_price or self.amount) * PER_YEAR[self.rhythm]
 
 
 class Detection(Model):

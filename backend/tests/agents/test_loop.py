@@ -46,6 +46,10 @@ def test_an_answer_is_looked_up_checked_and_shown(ask: Ask, model: ScriptedChat)
         "get_spending",
         "find_transactions",
         "get_safe_to_spend",
+        "check_affordability",
+        "get_goal_status",
+        "project_balance",
+        "list_recurring",
     ]
 
 

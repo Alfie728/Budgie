@@ -7,7 +7,7 @@ from pydantic import JsonValue
 
 from budgie.agents.figures import Gate, looked_up, typed, wrong
 
-ALLOWED = {21240, 3240, 18000, 123450, 50}
+ALLOWED = {21240, 3240, 18000, 123450, 50, 3000000, 150000}
 
 
 def shown(pieces: list[str]) -> str:
@@ -30,6 +30,7 @@ def shown(pieces: list[str]) -> str:
         "That is 12.50 per cent of $180, or 12.50 percent.",
         "$180 to $212.40, or 180$.",
         "It was $32.40 - 25/11/2026, and $180 on 4 December.",
+        "A $30k car, or 30k, or $30 thousand, or 1.5k dollars.",
     ],
 )
 def test_allowed_text_arrives_whole_at_every_split(text: str) -> None:
@@ -64,6 +65,10 @@ def test_allowed_text_arrives_whole_at_every_split(text: str) -> None:
         ("You have 99 thousand-dollar notes.", "99"),
         ("You have 2k left.", "2k"),
         ("You have 99$ left.", "99"),
+        ("You have $1.55k left.", "1.55k"),
+        ("You have $30,000k left.", "30,000k"),
+        ("You have 30 thousand cents left.", "30 thousand"),
+        ("You have 30k Cents left.", "30k"),
         ("Between $32.40 and 43.", "43"),
         ("It is $32.40-99.", "99"),
         ("It is $32.40 to 99", "99"),

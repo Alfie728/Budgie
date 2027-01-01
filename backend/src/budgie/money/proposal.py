@@ -186,7 +186,7 @@ def propose(
         raise ValueError("Categorise the imported history first")
     rows = [r for r in history if start <= r.posted_date < end]
     report = recurring.detect(session, account_id, as_of)
-    items = [item for item in report.items if item.confirmed and not item.needs_review]
+    items = [item for item in report.items if item.accepted]
     regular = [i for i in items if i.kind == "income"]
     coverage = report.coverage
     complete = coverage.covers(start, end)
