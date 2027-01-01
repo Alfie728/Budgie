@@ -5,7 +5,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from budgie import accounts, cycles
+from budgie import accounts, categorise, cycles
 
 from .approval import amount_for, review
 from .models import ApprovedLine, Plan, PlanPreview, Terms
@@ -135,3 +135,10 @@ def plan(session: Session, account_id: int, day: date) -> Plan | None:
         expected=sum(rate.share(cycle) for rate in rates) if rates else cycle.share(goal.expected),
         lines=lines,
     )
+
+
+def line_names(session: Session, account_id: int, current: Plan) -> dict[str, str]:
+    """What to call each budget line. A line made by merging categories has its own slug."""
+    names = {c.slug: c.name for c in categorise.categories(session, account_id)}
+    names["other"] = "Everything else"
+    return {slug: names.get(slug, slug.replace("_", " ").capitalize()) for slug in current.lines}

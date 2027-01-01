@@ -40,6 +40,14 @@ class ThreadView(Model):
     key: str
     cycle: Period | None
     items: tuple[ThreadItem, ...]
+    # False without a key for Claude. Everything but the chat still works.
+    can_ask: bool
+
+
+class Message(Model):
+    """A question, or nothing to try the last one again."""
+
+    text: Annotated[str, Field(max_length=2000)] | None = None
 
 
 class PanelPeriod(Period):

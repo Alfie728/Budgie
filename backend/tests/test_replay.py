@@ -7,12 +7,6 @@ from sqlalchemy.orm import Session
 from budgie import llm
 
 
-@pytest.fixture(autouse=True)
-def installation(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUDGIE_OWNER_NAME", "Robin Example")
-    monkeypatch.setenv("BUDGIE_OWNER_ADDRESS", "12 Sample Parade")
-
-
 def test_request_digest_covers_order_types_and_model_settings() -> None:
     a = llm.Case(id=1, merchant="Mock Cafe")
     b = llm.Case(id=2, payee="Jo Example", direction="out", memo="rent")

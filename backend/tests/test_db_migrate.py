@@ -41,10 +41,11 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
         "0004_plan_evidence",
         "0005_confidence",
         "0006_threads",
+        "0007_chat",
     ]
     assert second == []
     with psycopg.connect(empty_database_url) as conn:
-        assert _migration_record(conn) == record == [("0006_threads",)]
+        assert _migration_record(conn) == record == [("0007_chat",)]
         assert _tables(conn) == tables
     assert tables == {
         "alembic_version",
@@ -265,6 +266,7 @@ def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
         "0004_plan_evidence",
         "0005_confidence",
         "0006_threads",
+        "0007_chat",
     ]
     assert _migrate(empty_database_url) == []
     engine = db.engine(empty_database_url)
@@ -327,7 +329,12 @@ def test_plan_upgrade_preserves_confirmed_amounts_and_limits_old_payer_correctio
             INSERT INTO recurring (account_id,merchant_id,incoming,confirmed_on,evidence)
               VALUES (1,1,true,'2026-01-05','{"category":null}');
         """)
-    assert db.migrate(engine) == ["0004_plan_evidence", "0005_confidence", "0006_threads"]
+    assert db.migrate(engine) == [
+        "0004_plan_evidence",
+        "0005_confidence",
+        "0006_threads",
+        "0007_chat",
+    ]
     with Session(engine) as session:
         approved = money.plan(session, account, date(2026, 1, 6))
         assert approved and (approved.target, approved.expected) == (10000, 100000)
@@ -360,7 +367,7 @@ def test_confidence_upgrade_preserves_review_and_missing_scores(empty_database_u
                        (1, 'lake', 'Lake', 'high', NULL),
                        (1, 'park', 'Park', NULL, 'unresolved')
             """)
-        assert db.migrate(engine) == ["0005_confidence", "0006_threads"]
+        assert db.migrate(engine) == ["0005_confidence", "0006_threads", "0007_chat"]
         with engine.connect() as connection:
             assert connection.exec_driver_sql(
                 "SELECT confidence, review FROM merchants ORDER BY key"
@@ -383,9 +390,24 @@ def test_files_already_imported_arrived_on_the_day_they_were_stored(
                     rows_matched, rows_enriched, rows_unmatched, rows_ignored, created_at)
                 VALUES (1, 'csv', 'a', 1, 1, 0, 0, 0, 0, '2026-03-01 20:00+00')
             """)
-        assert db.migrate(engine) == ["0006_threads"]
+        assert db.migrate(engine) == ["0006_threads", "0007_chat"]
         with engine.connect() as connection:
             received = connection.exec_driver_sql("SELECT received_on FROM imports").scalar_one()
         assert received == date(2026, 3, 2)
     finally:
         engine.dispose()
+
+
+def test_the_chat_memory_has_its_own_schema(empty_database_url: str) -> None:
+    _migrate(empty_database_url)
+    _migrate(empty_database_url)
+    memory = db.checkpoints(empty_database_url)
+    try:
+        assert (
+            memory.get_tuple({"configurable": {"thread_id": "none", "checkpoint_ns": ""}}) is None
+        )
+    finally:
+        db.close(memory)
+    with psycopg.connect(empty_database_url) as conn:
+        rows = conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'chat'").fetchall()
+    assert {"checkpoints", "checkpoint_blobs", "checkpoint_writes"} <= {name for (name,) in rows}

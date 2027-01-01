@@ -2,7 +2,6 @@
 
 from datetime import date
 
-import pytest
 from sqlalchemy.orm import Session
 
 from budgie import categorise, ledger, llm, money, synth
@@ -10,12 +9,6 @@ from budgie.cycles.calendar import Rhythm
 
 FIRST = date(2026, 11, 16)
 LAST = date(2026, 11, 25)
-
-
-@pytest.fixture(autouse=True)
-def invented_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUDGIE_OWNER_NAME", "Robin Example")
-    monkeypatch.setenv("BUDGIE_OWNER_ADDRESS", "12 Sample Parade")
 
 
 def round_trip(session: Session, account: int, persona: Rhythm) -> money.Overview:

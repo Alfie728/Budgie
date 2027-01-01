@@ -63,17 +63,11 @@ def run(
             for key in keys[start : start + 25]:
                 if key in plan.unseen:
                     _, identity = plan.unseen[key]
-                    if llm.safe(settings, identity.name, identity.location, identity.memo):
-                        cases[key] = identity
+                    cases[key] = identity
             if not cases:
                 continue
             try:
-                answers = tag(
-                    settings,
-                    tagger,
-                    cases,
-                    [t for t in plan.types if llm.safe(settings, t.slug, t.name, t.definition)],
-                )
+                answers = tag(tagger, cases, plan.types)
             except llm.BatchFailure as error:
                 failed = {plan.unseen[k][0]: error.kind for k in cases}
                 break

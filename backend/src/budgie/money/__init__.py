@@ -3,11 +3,12 @@
 from .approval import review
 from .cash import Projection
 from .comparison import compare
-from .earlier import Basis, Earlier, Period, earlier, spending
+from .earlier import Basis, Earlier, Period, earlier, purchases, spending
 from .models import Choices, Draft, Kind, Plan, PlanPreview, Selection
 from .overview import Overview, overview
+from .periods import Found, UnknownPeriod, find
 from .proposal import propose
-from .store import confirm, plan
+from .store import confirm, line_names, plan
 
 __all__ = [
     "compare",
@@ -16,6 +17,11 @@ __all__ = [
     "Earlier",
     "Period",
     "spending",
+    "purchases",
+    "line_names",
+    "find",
+    "Found",
+    "UnknownPeriod",
     "overview",
     "Overview",
     "Choices",

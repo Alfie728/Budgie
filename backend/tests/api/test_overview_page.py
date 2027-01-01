@@ -17,12 +17,6 @@ PAY = "Salary Sample Studio"
 SHOP = "Sample Shop"
 
 
-@pytest.fixture(autouse=True)
-def invented_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUDGIE_OWNER_NAME", "Robin Example")
-    monkeypatch.setenv("BUDGIE_OWNER_ADDRESS", "12 Sample Parade")
-
-
 def persona(session: Session, account: int, name: Rhythm) -> None:
     for day in (CONFIRMED, TODAY):
         files = synth.generate(7, day, profile="synthetic", persona=name)

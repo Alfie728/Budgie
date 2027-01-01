@@ -54,6 +54,20 @@ def earlier(session: Session, account_id: int, as_of: date, first: cycles.Cycle 
     return Earlier(basis="payday", schedule=settings.schedule())
 
 
+def purchases(
+    session: Session, account_id: int, start: date, through: date
+) -> list[ledger.Movement]:
+    """The rows behind `spending`, refunds included. Each one has its category."""
+    outgoing = {c.slug for c in categorise.categories(session, account_id) if c.spending}
+    rows = []
+    for row in ledger.movements(session, account_id, start=start, through=through):
+        if row.category is None and row.amount_cents < 0:
+            row = row.model_copy(update={"category": "uncategorised"})
+        if row.category in outgoing:
+            rows.append(row)
+    return rows
+
+
 def spending(session: Session, account_id: int, start: date, through: date) -> dict[str, int]:
     """What each spending category cost, with refunds taken off."""
     outgoing = {c.slug for c in categorise.categories(session, account_id) if c.spending}

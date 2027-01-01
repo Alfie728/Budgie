@@ -11,12 +11,13 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from budgie import api, categorise, ledger
+from budgie.agents import Chat
 
 # Days before or after `MONDAY`, a description and signed cents.
 Entry = tuple[int, str, int]
 MONDAY = date(2026, 3, 2)
 
-Client = Callable[[date], TestClient]
+Client = Callable[..., TestClient]
 Upload = Callable[..., None]
 
 
@@ -35,8 +36,8 @@ def client(engine: Engine, account_id: int, web: Path) -> Iterator[Client]:
     """`client(day)` is the app as it is on that day, for this test's account."""
     opened: list[TestClient] = []
 
-    def on(day: date) -> TestClient:
-        app = api.create_app(engine, lambda: day, web)
+    def on(day: date, chat: Chat | None = None) -> TestClient:
+        app = api.create_app(engine, lambda: day, web, chat=chat)
         app.dependency_overrides[api.current_account] = lambda: account_id
         opened.append(TestClient(app, base_url="http://localhost"))
         return opened[-1]

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { MessageSquareText } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useAsking } from "@/api/ask";
 import { overviewQuery, threadQuery, threadsQuery, transactionsQuery } from "@/api/queries";
 import type { Side } from "@/lib/columns";
 import { period } from "@/lib/format";
@@ -30,6 +31,7 @@ export function ThreadPage() {
   const [threadsOpen, setThreadsOpen] = useColumn("threads", "(min-width: 80rem)");
   const [chatChosen, setChatChosen] = useColumn("chat", "(min-width: 64rem)");
   const queries = useQueryClient();
+  const asking = useAsking();
   const main = useRef<HTMLElement>(null);
   const { data: thread, error, refetch } = useQuery(threadQuery(key));
   const threads = useQuery(threadsQuery);
@@ -90,7 +92,6 @@ export function ThreadPage() {
 
   const tabs = <Tabs thread={key} view={view} />;
   const phoneTabs = wide ? null : tabs;
-  const items = thread?.items.length ?? 0;
   // On a phone, a link to an item opens the chat. One that names a page too shows the page.
   const chatOpen = search.chat === "open" || (search.item !== undefined && !search.panel);
   // On a wide screen, a link to an item shows the chat even if it was hidden.
@@ -126,8 +127,8 @@ export function ThreadPage() {
           wide && (
             <aside aria-label="Chat" className="flex h-full flex-col bg-side">
               <ChatHeading cycle={ready ? thread?.cycle : undefined} />
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
-                {ready && <Chat thread={key} linked={search.item} />}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {ready && <Chat thread={key} linked={search.item} asking={asking} />}
               </div>
             </aside>
           )
@@ -172,7 +173,7 @@ export function ThreadPage() {
           )}
         </main>
       </Columns>
-      {!wide && ready && items > 0 && (
+      {!wide && ready && (
         <div className="sticky bottom-0 border-t border-line bg-side px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
           <Button
             className="w-full"
@@ -187,7 +188,7 @@ export function ThreadPage() {
       )}
       {!wide && (
         <Sheet
-          open={ready && items > 0 && chatOpen}
+          open={ready && chatOpen}
           // Closing adds no step, so Back does not open it again.
           onClose={() =>
             void navigate({
@@ -199,9 +200,7 @@ export function ThreadPage() {
           title="Chat"
           description={thread?.cycle && period(thread.cycle.start, thread.cycle.end, true)}
         >
-          <div className="px-5 pb-8">
-            <Chat thread={key} linked={search.item} />
-          </div>
+          <Chat thread={key} linked={search.item} asking={asking} />
         </Sheet>
       )}
     </>

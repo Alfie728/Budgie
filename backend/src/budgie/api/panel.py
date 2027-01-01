@@ -5,16 +5,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from budgie import categorise, cycles, ledger, money
-from budgie.cycles.calendar import DAY
+from budgie import categorise, ledger, money
 
 from . import shapes
-
-_NAMES = {"other": "Everything else"}
-
-
-class UnknownPeriod(ValueError):
-    """No cycle or earlier period starts on that date."""
 
 
 def _shared(period: shapes.PanelPeriod) -> dict[str, Any]:
@@ -23,46 +16,15 @@ def _shared(period: shapes.PanelPeriod) -> dict[str, Any]:
 
 def _find(session: Session, account_id: int, start: date | None, today: date) -> shapes.PanelPeriod:
     """`start` is a period's first day, or None for the period containing today."""
-    day = start or today
-    if day > today:
-        raise UnknownPeriod
-    as_of = ledger.as_of(session, account_id, today)
-    known = ledger.coverage(session, account_id, as_of or today)
-    budgeted = cycles.since_first(session, account_id, today)
-    first = budgeted[0] if budgeted else None
-    before = None
-    if first and day >= first.start:
-        found: cycles.Cycle | money.Period = cycles.at(session, account_id, day)
-    else:
-        before = money.earlier(session, account_id, as_of or today, first)
-        found = before.containing(day)
+    found = money.find(session, account_id, start or today, today)
     if start and found.start != start:
-        raise UnknownPeriod
-    if known.first and found.end <= known.first:
-        raise UnknownPeriod
-    previous = None
-    if known.first and known.first < found.start:
-        # The cycle before the first budget is counted back like the rest.
-        if first and found.start > first.start:
-            previous = cycles.at(session, account_id, found.start - DAY).start
-        else:
-            counted = before or money.earlier(session, account_id, as_of or today, first)
-            previous = counted.containing(found.start - DAY).start
-    current = found.end > today
-    through = min(as_of, found.end - DAY) if as_of and as_of >= found.start else None
+        raise money.UnknownPeriod
     return shapes.PanelPeriod(
-        start=found.start,
-        end=found.end,
+        **found.model_dump(exclude={"current", "gaps"}),
+        gaps=found.gaps,
         status=shapes.status(found.end, today),
-        basis=before.basis if before else None,
-        data_from=known.first if known.first and known.first > found.start else None,
         today=today,
-        as_of=as_of,
-        newest=known.last,
-        through=through,
-        previous=previous,
-        next=None if current else found.end,
-        gaps=tuple(g for g in known.gaps if g.before >= found.start and g.after < found.end),
+        next=None if found.current else found.end,
     )
 
 
@@ -73,7 +35,7 @@ def overview(
     shared = _shared(period)
     if period.through is None:
         return shapes.NoDataOverview.model_validate(shared)
-    names = {c.slug: c.name for c in categorise.categories(session, account_id)} | _NAMES
+    names = {c.slug: c.name for c in categorise.categories(session, account_id)}
     if period.basis:
         spent = money.spending(session, account_id, period.start, period.through)
         rows = [
@@ -91,13 +53,14 @@ def overview(
     plan = money.plan(session, account_id, period.through)
     assert plan and figures.income is not None
     assert figures.saved is not None and figures.target is not None
+    lines_named = money.line_names(session, account_id, plan)
     current = period.status == "current"
     safe = figures.safe_to_spend if current else None
     kinds: list[money.Kind] = ["flexible", "fixed", "reserve"]
     lines = [
         shapes.BudgetRow(
             slug=slug,
-            name=names.get(slug, slug.replace("_", " ").capitalize()),
+            name=lines_named[slug],
             categories=tuple(names[c] for c in plan.lines[slug].categories),
             kind=plan.lines[slug].kind,
             since=line.start,

@@ -2,7 +2,7 @@
 
 A personal finance agent for one person running their own copy. It reads the two files a bank gives you, the NetBank export and the statement PDF, and shows where your money went and what is safe to spend.
 
-Budgie is being built in milestones. The importer, the categorisation step and a web app with your cycles, budget table and transactions are available. Chat is next. The full design is in [`docs/design.md`](docs/design.md), and its words are defined in [`GLOSSARY.md`](GLOSSARY.md).
+Budgie is being built in milestones. The importer, the categorisation step, a web app with your cycles, budget table and transactions, and a chat that answers questions about them are available. The full design is in [`docs/design.md`](docs/design.md), and its words are defined in [`GLOSSARY.md`](GLOSSARY.md).
 
 ## You need
 
@@ -18,7 +18,7 @@ Budgie is being built in milestones. The importer, the categorisation step and a
 make demo
 ```
 
-This starts Postgres 17 in Docker on port 5433, loads a made-up person with a confirmed budget, and opens the app at <http://localhost:8000>. It needs no keys and sends nothing anywhere. The person's history ends on 30 November 2026, so the demo runs as if today were 25 November 2026.
+This starts Postgres 17 in Docker on port 5433, loads a made-up person with a confirmed budget, and opens the app at <http://localhost:8000>. It needs no keys, and without one it sends nothing anywhere. The person's history ends on 30 November 2026, so the demo runs as if today were 25 November 2026.
 
 | Command | Effect |
 |---|---|
@@ -39,6 +39,33 @@ make types  # regenerate web/src/api/types.ts after changing the API
 ```
 
 `make test` starts Postgres if it is not running, and downloads the browser the first time. GitHub runs the same checks on every push.
+
+## Ask about your money
+
+Put an `ANTHROPIC_API_KEY` in `.env` and start the app again. The chat then takes questions such as "How much is safe to spend?" or "What did I spend on eating out?". Each question takes a few paid calls to Claude Sonnet 5.6.
+
+- **Claude picks the lookups and code runs them.** There are four so far: the budget table, spending, transactions and safe to spend. They can only read. Postgres itself refuses a write.
+- **Every dollar amount is checked before you see it.** It must come from a lookup made for that question, or from your own message. After two answers with a wrong amount, you see what was looked up in place of an answer. It cannot catch an amount written in words, such as "eighty dollars", or a real figure used for the wrong thing.
+- **"How I worked this out"** under each answer lists the lookups.
+- **A question is saved before its answer.** If Claude cannot be reached, or the connection drops, use "Try again".
+
+Without the key everything but the chat works.
+
+## What leaves your machine
+
+Nothing, until you add a key.
+
+| Goes to | When | What it receives |
+|---|---|---|
+| Anthropic | You ask a question, run `make categorise LIVE=1`, or run the private check | Your question and what the lookups found: merchants, suburbs, amounts, dates, balances, payee names and transfer memos. Categorising and the private check send no amounts or dates. |
+| LangSmith | You run `make categorise LIVE=1` | The same content, as a trace, in the project `budgie-synthetic` or `budgie-real`. Chat is not traced yet. |
+| Up | You run the private check's `fetch` | Requests to read your accounts and transactions, with your access token |
+
+The paid evals send invented rows only, to Anthropic, LangSmith and TypeSafe.
+
+- **Account, BSB and card numbers are never sent.** Code replaces them with "[number hidden]" first. Any other number of six digits or more is hidden too, unless it is a dollar amount or a date. A number written out in words is not caught.
+- **Names and addresses are sent** when they are in a transaction or in what you type (decision 155).
+- **Your files stay here.** A statement is read in memory, and only its transaction rows are kept.
 
 ## Categorisation evals
 
@@ -144,7 +171,7 @@ With separate approval, `uv run python -m evals baseline --live --confirm-held-o
 
 ### Private check on your own transactions
 
-This asks whether categorisation works on your real spending (decision 142). It reads your Up transactions, imports nothing and keeps every file in the gitignored `data/up/`. It needs the real profile, `UP_API_KEY`, `ANTHROPIC_API_KEY` and both owner identity settings in `.env`. Run it from the repo root, with `BUDGIE_PROFILE=real` typed on each command:
+This asks whether categorisation works on your real spending (decision 142). It reads your Up transactions, imports nothing and keeps every file in the gitignored `data/up/`. It needs the real profile, `UP_API_KEY` and `ANTHROPIC_API_KEY` in `.env`. Run it from the repo root, with `BUDGIE_PROFILE=real` typed on each command:
 
 ```sh
 BUDGIE_PROFILE=real uv run --directory backend --env-file ../.env python -m evals.private fetch --days 14
@@ -183,7 +210,7 @@ The default persona is paid fortnightly on Fridays. `make synth PERSONA=weekly` 
 
 ### From synthetic files to a confirmed plan
 
-`backend/tests/synth/test_setup.py` runs all three examples offline on isolated accounts. It uses seed 7 and an export as of 16 November 2026. After importing that export, call `synth.setup(session, account_id, persona, as_of)` outside a transaction with the invented identity settings from the test. It runs the scripted tagger and confirms recurring items, the budget and the goal. Commit the confirmations in the caller. The script expects the cases in that fresh export and never reads `truth.json`.
+`backend/tests/synth/test_setup.py` runs all three examples offline on isolated accounts. It uses seed 7 and an export as of 16 November 2026. After importing that export, call `synth.setup(session, account_id, persona, as_of)` outside a transaction. It runs the scripted tagger and confirms recurring items, the budget and the goal. Commit the confirmations in the caller. The script expects the cases in that fresh export and never reads `truth.json`.
 
 The examples then import the overlapping 25 November export and the October statement twice. Read the saved account with `money.overview(session, account_id, as_of)`. Pass the simulated upload date of the latest new export, keeping it unchanged for a repeat or a late statement. Amounts are in cents. A negative remaining allowance is a shortfall. Check `missing` and `gaps` when safe-to-spend or the projection is unavailable (decisions 112 and 117–120).
 
@@ -211,9 +238,9 @@ Run `make migrate` to upgrade an existing synthetic database. After an import or
 
 Budgie queues an answer for review when its confidence falls below `BUDGIE_REVIEW_CUTOFF` (decision 134). The cutoff is 0.5, chosen on the development trials and frozen for the first baseline. At that setting, a score of 0.49 goes to review and 0.5 clears the cutoff. Both spending categories count in totals. After changing the cutoff, run `make categorise` to recheck saved scores locally. Migration `0005_confidence` maps low, medium and high to 0, 0.5 and 1 to preserve the original review split.
 
-Only `make categorise LIVE=1` enables provider calls and tracing. Set `ANTHROPIC_API_KEY` and `LANGSMITH_API_KEY` for that command. Set `BUDGIE_OWNER_NAME` and `BUDGIE_OWNER_ADDRESS` for local identity checks. Use invented details for the synthetic profile. With either identity setting missing, all cases stay local.
+Only `make categorise LIVE=1` sends anything for tagging. Set `ANTHROPIC_API_KEY` and `LANGSMITH_API_KEY` for that command. Account, BSB and card numbers are hidden first (see [What leaves your machine](#what-leaves-your-machine)).
 
-Live tagging sends checked merchant names and optional locations, or payees, transfer directions and memos. The trace project is `budgie-synthetic` or `budgie-real` according to the profile. A failed batch stops the command with a nonzero exit status. Rerun to resume from unresolved cases. A live synthetic batch verified structured answers and tracing. Refusal and truncation have only been tested offline.
+Live tagging sends merchant names and optional locations, or payees, transfer directions and memos. The trace project is `budgie-synthetic` or `budgie-real` according to the profile. A failed batch stops the command with a nonzero exit status. Rerun to resume from unresolved cases. A live synthetic batch verified structured answers and tracing. Refusal and truncation have only been tested offline.
 
 ## Settings
 

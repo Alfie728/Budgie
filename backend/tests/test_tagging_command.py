@@ -9,6 +9,7 @@ from langsmith import Client
 from sqlalchemy.orm import Session
 
 from budgie import categorise, config, ledger, llm
+from budgie.privacy import HIDDEN
 
 
 @pytest.fixture(autouse=True)
@@ -81,8 +82,6 @@ def test_live_wire_payload_and_trace_offline(
         {
             "ANTHROPIC_API_KEY": "dummy",
             "LANGSMITH_API_KEY": "dummy",
-            "BUDGIE_OWNER_NAME": "Taylor Example",
-            "BUDGIE_OWNER_ADDRESS": "10 Mock Street",
         }
     )
     traces: list[dict[str, Any]] = []
@@ -93,11 +92,12 @@ def test_live_wire_payload_and_trace_offline(
         reply = {
             "answers": [
                 {
-                    "id": 1,
+                    "id": case["id"],
                     "category": "shopping",
-                    "merchant_type": "fast_food",
+                    "merchant_type": "fast_food" if "merchant" in case else None,
                     "confidence": 0.5,
                 }
+                for case in json.loads(wire[0]["messages"][0]["content"])
             ]
         }
         return httpx.Response(
@@ -123,18 +123,13 @@ def test_live_wire_payload_and_trace_offline(
         session,
         account_id,
         b'"Transaction Date","Description","Amount","Balance"\n'
-        b'"02/12/2026","Transfer To Taylor Example NetBank dinner","-21","101"\n'
+        b'"02/12/2026","Transfer To Taylor Example NetBank BSB 123-456","-21","101"\n'
         b'"01/12/2026","Direct Debit 000001 Safe Shop","-12.34","122"',
     )
     result = categorise.run(session, account_id, llm.Live(settings))
-    assert result.pending == (1 if stop == "end_turn" else 2)
-    sent, withheld = result.rows
-    assert (
-        sent.sent
-        and sent.failure
-        == {"end_turn": None, "refusal": "refusal", "max_tokens": "truncated"}[stop]
-    )
-    assert not withheld.sent and withheld.failure is None and withheld.answer is None
+    assert result.pending == (0 if stop == "end_turn" else 2)
+    failure = {"end_turn": None, "refusal": "refusal", "max_tokens": "truncated"}[stop]
+    assert [(row.sent, row.failure) for row in result.rows] == [(True, failure)] * 2
     assert len(wire) == len(traces) == 1
     assert traces[0]["project_name"] == "budgie-synthetic"
     assert wire[0]["output_config"]["format"]["type"] == "json_schema"
@@ -147,13 +142,15 @@ def test_live_wire_payload_and_trace_offline(
     assert wire[0]["output_config"]["effort"] == "low"
     assert wire[0]["max_tokens"] == 4096
     assert traces[0]["inputs"] == {"system": wire[0]["system"], "messages": wire[0]["messages"]}
-    assert json.loads(wire[0]["messages"][0]["content"]) == [{"id": 1, "merchant": "Safe Shop"}]
+    cases = json.loads(wire[0]["messages"][0]["content"])
+    assert [{k: v for k, v in case.items() if k != "id"} for case in cases] == [
+        {"merchant": "Safe Shop"},
+        {"payee": "Taylor Example", "direction": "out", "memo": f"BSB {HIDDEN}"},
+    ]
     for payload in (wire, traces):
         content = json.dumps(payload, default=str)
         assert "Safe Shop" in content and "groceries" in content
-        assert all(
-            v not in content for v in ["Taylor", "dinner", "000001", "12.34", "/12/2026", "dummy"]
-        )
+        assert all(v not in content for v in ["123-456", "000001", "12.34", "/12/2026", "dummy"])
     real = config.load(
         {
             "BUDGIE_PROFILE": "real",
@@ -217,8 +214,6 @@ def test_synthetic_live_check_without_upload_needs_no_trace_key(
     settings = config.load(
         {
             "ANTHROPIC_API_KEY": "dummy",
-            "BUDGIE_OWNER_NAME": "Taylor Example",
-            "BUDGIE_OWNER_ADDRESS": "10 Mock Street",
         }
     )
     request = llm.Request(cases=[llm.Case(id=1, merchant="Sample Shop")], types=[])
@@ -250,8 +245,6 @@ def test_adapter_preserves_transport_timeout(
     settings = config.load(
         {
             "ANTHROPIC_API_KEY": "dummy",
-            "BUDGIE_OWNER_NAME": "Taylor Example",
-            "BUDGIE_OWNER_ADDRESS": "10 Mock Street",
         }
     )
     ledger.import_file(

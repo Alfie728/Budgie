@@ -11,8 +11,6 @@ from evals.measure import measure, versions
 
 @pytest.fixture(autouse=True)
 def identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUDGIE_OWNER_NAME", "Robin Example")
-    monkeypatch.setenv("BUDGIE_OWNER_ADDRESS", "12 Sample Parade")
     monkeypatch.setenv("BUDGIE_REVIEW_CUTOFF", "0.5")
 
 

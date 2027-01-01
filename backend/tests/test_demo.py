@@ -16,9 +16,7 @@ def synthetic(monkeypatch: pytest.MonkeyPatch, empty_database_url: str) -> None:
     monkeypatch.setenv("BUDGIE_PROFILE", "synthetic")
     monkeypatch.setenv("BUDGIE_DATABASE_URL_SYNTHETIC", empty_database_url)
     monkeypatch.setenv("BUDGIE_AS_OF", "2026-11-25")
-    # A fresh clone has no keys, and no name or address.
-    for name in ("ANTHROPIC_API_KEY", "BUDGIE_OWNER_NAME", "BUDGIE_OWNER_ADDRESS"):
-        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")  # A fresh clone has no keys.
 
 
 @pytest.fixture
