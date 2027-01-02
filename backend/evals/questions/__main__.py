@@ -87,6 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name, text in (
         ("keep", "Make a finished run the recording"),
         ("review", "Agree or disagree with the judge"),
+        ("summary", "Show a finished run as markdown"),
     ):
         commands.add_parser(name, help=text).add_argument("run", type=Path, nargs="?")
     comparing = commands.add_parser("compare", help="Compare a later run with an earlier one")
@@ -119,6 +120,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             case "review":
                 folder = args.run or _latest()
                 print(f"Saved {review(report.load_rows(folder), folder.name)} labels.")
+            case "summary":
+                folder = args.run or _latest()
+                found = report.load(folder / report.REPORT)
+                print(report.summary(found, report.load_rows(folder)))
             case "compare":
                 old, new = (report.load(folder / report.REPORT) for folder in args.runs)
                 print(report.compare(old, new).model_dump_json(indent=2))
