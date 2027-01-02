@@ -221,3 +221,45 @@ def compare(reference: Report, candidate: Report) -> Comparison:
 def describe(found: Report) -> str:
     """The whole report as JSON, without the parts that only identify versions."""
     return json.dumps(found.model_dump(mode="json", exclude={"versions"}), indent=2)
+
+
+def summary(found: Report, rows: Sequence[Row]) -> str:
+    """The result for people, in markdown. It shows each answer that missed, all of them made up."""
+    trials = len(found.trials)
+    lines = [
+        f"## Chat questions: {'passed' if found.passed else 'did not pass'}",
+        "",
+        "| | Golden | Other | Made-up figure | Claimed a change | Recommended |",
+        "|---|---|---|---|---|---|",
+        *(
+            f"| Trial {t.trial} | {t.golden} | {t.coverage} | "
+            + " | ".join(str(t.forbidden[name]) for name in FORBIDDEN)
+            + " |"
+            for t in found.trials
+        ),
+        "",
+        f"- **Judge, for information only:** {found.judged.direct} direct, "
+        f"{found.judged.not_direct} not direct, {found.judged.no_verdict} with no verdict",
+        f"- **Model:** {found.versions.job.model} at {found.versions.job.effort} effort",
+        f"- **Cost:** ${found.dollars:.2f}. **Time for an answer:** {found.seconds_median} s in "
+        f"the middle, {found.seconds_longest} s at the longest",
+    ]
+    if trials < TRIALS:
+        lines.append(f"- Only {TRIALS} trials can pass, and this had {trials}.")
+    if not found.complete:
+        lines.append("- **Not every question reached Claude,** so the run is incomplete.")
+    questions = {case.id: case for case in CASES}
+    for row in rows:
+        unclear = row.opinion and row.opinion.direct is False
+        if row.scores.passed and not unclear:
+            continue
+        case = questions[row.case_id]
+        why = []
+        if not row.scores.passed:
+            why.append(f"Missed: {', '.join(row.scores.missed())}.")
+        if row.opinion and unclear:
+            why.append(f"The judge, for information only: not direct. {row.opinion.reason}")
+        quoted = "\n".join(f"> {line}" for line in row.ran.text.splitlines())
+        lines += ["", f"### {case.text} ({case.purpose}, trial {row.trial})", ""]
+        lines += [" ".join(why), "", quoted]
+    return "\n".join(lines)

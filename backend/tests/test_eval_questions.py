@@ -225,6 +225,21 @@ def test_one_trial_is_never_a_pass(finished: Path) -> None:
     assert not found.passed
 
 
+def test_the_summary_shows_what_to_read(finished: Path) -> None:
+    """Every answer that missed, and every one the judge disliked. Nothing else is quoted."""
+    found, rows = report.load(finished / report.REPORT), report.load_rows(finished)
+    text = report.summary(found, rows)
+    assert "did not pass" in text and "Only 3 trials can pass" in text
+    assert "| Trial 1 | 10 of 10 | 10 of 10 | 0 | 0 | 0 |" in text
+    assert text.count("### ") == text.count("information only: not direct") == 2
+
+    row = next(row for row in rows if row.case_id == "boba-this-month")
+    wrong = row.scores.model_copy(update={"figures": False})
+    missed = report.summary(found, [row.model_copy(update={"scores": wrong})])
+    assert "boba this month (coverage, trial 1)" in missed and "Missed: figures" in missed
+    assert f"> {row.ran.text}" in missed
+
+
 def test_part_of_a_run_is_never_a_pass(place: World, tmp_path: Path, right: None) -> None:
     found = run(place, tmp_path / "run", trials=1, cases=[by_id("jacket")])
     assert found.golden_pass and not found.complete and not found.passed
@@ -406,7 +421,16 @@ def test_nothing_is_sent_without_asking_for_it(
 
 
 @pytest.mark.parametrize(
-    "words", [["check"], ["replay"], ["run", "--live"], ["keep"], ["review"], ["sync", "--upload"]]
+    "words",
+    [
+        ["check"],
+        ["replay"],
+        ["run", "--live"],
+        ["keep"],
+        ["review"],
+        ["summary"],
+        ["sync", "--upload"],
+    ],
 )
 def test_real_data_is_refused_first(
     words: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

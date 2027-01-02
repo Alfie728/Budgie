@@ -1,0 +1,167 @@
+# The 20 chat questions, asked live when the owner adds the `run-evals` label (decision 159).
+#
+# `main` requires the status "Chat questions" on a pull request's latest commit. The jobs post it
+# themselves, because GitHub counts a skipped job as a pass: any other label would then let a
+# pull request through.
+name: Chat questions
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled]
+
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  MAIN: ${{ github.event.repository.default_branch }}
+  NUMBER: ${{ github.event.pull_request.number }}
+  COMMIT: ${{ github.event.pull_request.head.sha }}
+  STATUS: Chat questions
+  RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  needed:
+    name: Is a live run needed?
+    # A fork's token cannot post a status, so its pull request stays blocked. One opened with the
+    # label already on is left to the jobs below.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.action != 'labeled' &&
+      (github.event.action != 'edited' || github.event.changes.base) &&
+      !contains(github.event.pull_request.labels.*.name, 'run-evals')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Ask for a run only when the chat or its questions changed
+        run: |
+          set -euo pipefail
+          post() {
+            gh api "repos/$REPO/statuses/$COMMIT" --silent \
+              -f context="$STATUS" -f state="$1" -f description="$2"
+          }
+          # Always against main, whatever this pull request is stacked on. So the answer belongs to
+          # the commit, as the status does.
+          files=$(gh api "repos/$REPO/compare/$MAIN...$COMMIT" \
+            --jq '.files[] | .filename, (.previous_filename // empty)')
+          [ -n "$files" ] || { echo "GitHub listed no files"; exit 1; }
+          # privacy.py and the libraries change what Claude is sent.
+          chat='^backend/(src/budgie/(agents/|(llm|privacy)\.py$)|evals/questions/[^/]+\.py$|uv\.lock$)'
+          # GitHub lists 300 files at most, so a longer list may leave one out.
+          if ! grep -qE "$chat" <<< "$files" && [ "$(wc -l <<< "$files")" -lt 300 ]; then
+            post success "Not needed: the chat did not change"
+            exit 0
+          fi
+          # A commit that was already asked about keeps its result.
+          asked=$(gh api "repos/$REPO/commits/$COMMIT/status" \
+            --jq ".statuses[] | select(.context == \"$STATUS\") | .target_url // empty")
+          [ -n "$asked" ] || post pending "Add the run-evals label to ask Claude the questions"
+
+  start:
+    name: Start
+    # Only the owner's label, on the owner's own branch. Forks never receive the key.
+    if: >-
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'run-evals' &&
+      github.event.sender.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Take the label off, so that adding it again starts another run
+        run: |
+          gh api "repos/$REPO/statuses/$COMMIT" --silent -f state=pending -f context="$STATUS" \
+            -f description="Asking Claude the questions" -f target_url="$RUN"
+          # It is already off when this run is started again by hand.
+          gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/run-evals" --silent || true
+
+  ask:
+    name: Ask Claude
+    needs: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    services:
+      # The same image and settings as checks.yml.
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: budgie
+          POSTGRES_PASSWORD: budgie
+          POSTGRES_DB: budgie_synthetic
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U budgie -d budgie_synthetic"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Install pdftotext
+        run: sudo apt-get update && sudo apt-get install --yes poppler-utils
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install the backend
+        run: uv sync --locked
+        working-directory: backend
+
+      - name: Check the scorer and the recorded answers first, which is free
+        run: |
+          uv run python -m evals.questions check
+          uv run python -m evals.questions replay
+        working-directory: backend
+
+      - name: Ask the 20 questions three times
+        run: make questions LIVE=1
+        env:
+          # Only this step is given the key, and the actions above are pinned to exact versions.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+      - name: Show the result
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: uv run python -m evals.questions summary >> "$GITHUB_STEP_SUMMARY"
+        working-directory: backend
+
+      # Everything in it is made up. It is there for `make judge-review` and `keep`.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: answers
+          path: backend/.eval-results/questions/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  finish:
+    name: Report
+    needs: [start, ask]
+    if: ${{ always() && needs.start.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Post the result on the commit
+        env:
+          RESULT: ${{ needs.ask.result }}
+        run: |
+          if [ "$RESULT" = success ]; then
+            state=success description="Passed: every golden question, three times"
+          else
+            state=failure description="Did not pass. Open the run for the answers"
+          fi
+          gh api "repos/$REPO/statuses/$COMMIT" --silent -f state="$state" \
+            -f context="$STATUS" -f description="$description" -f target_url="$RUN"
