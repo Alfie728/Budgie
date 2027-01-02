@@ -14,6 +14,7 @@ permissions: {}
 env:
   GH_TOKEN: ${{ github.token }}
   REPO: ${{ github.repository }}
+  MAIN: ${{ github.event.repository.default_branch }}
   NUMBER: ${{ github.event.pull_request.number }}
   COMMIT: ${{ github.event.pull_request.head.sha }}
   STATUS: Chat questions
@@ -22,37 +23,41 @@ env:
 jobs:
   needed:
     name: Is a live run needed?
-    # A fork's token cannot post a status, so its pull request stays blocked.
+    # A fork's token cannot post a status, so its pull request stays blocked. One opened with the
+    # label already on is left to the jobs below.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.action != 'labeled' &&
-      (github.event.action != 'edited' || github.event.changes.base)
+      (github.event.action != 'edited' || github.event.changes.base) &&
+      !contains(github.event.pull_request.labels.*.name, 'run-evals')
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: read
+      contents: read
       statuses: write
     steps:
       - name: Ask for a run only when the chat or its questions changed
         run: |
           set -euo pipefail
-          needed="Add the run-evals label to ask Claude the questions"
-          not_needed="Not needed: the chat did not change"
-          # A commit that was already asked about keeps its result.
-          now=$(gh api "repos/$REPO/commits/$COMMIT/status" \
-            --jq ".statuses[] | select(.context == \"$STATUS\") | .description")
-          if [ -n "$now" ] && [ "$now" != "$needed" ] && [ "$now" != "$not_needed" ]; then
+          post() {
+            gh api "repos/$REPO/statuses/$COMMIT" --silent \
+              -f context="$STATUS" -f state="$1" -f description="$2"
+          }
+          # Always against main, whatever this pull request is stacked on. So the answer belongs to
+          # the commit, as the status does.
+          files=$(gh api "repos/$REPO/compare/$MAIN...$COMMIT" \
+            --jq '.files[] | .filename, (.previous_filename // empty)')
+          [ -n "$files" ] || { echo "GitHub listed no files"; exit 1; }
+          # privacy.py and the libraries change what Claude is sent.
+          chat='^backend/(src/budgie/(agents/|(llm|privacy)\.py$)|evals/questions/[^/]+\.py$|uv\.lock$)'
+          # GitHub lists 300 files at most, so a longer list may leave one out.
+          if ! grep -qE "$chat" <<< "$files" && [ "$(wc -l <<< "$files")" -lt 300 ]; then
+            post success "Not needed: the chat did not change"
             exit 0
           fi
-          files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" \
-            --jq '.[] | .filename, (.previous_filename // empty)')
-          chat='^backend/(src/budgie/(agents/|llm\.py$)|evals/questions/[^/]+\.py$)'
-          if grep -qE "$chat" <<< "$files"; then
-            state=pending description=$needed
-          else
-            state=success description=$not_needed
-          fi
-          gh api "repos/$REPO/statuses/$COMMIT" --silent \
-            -f state="$state" -f context="$STATUS" -f description="$description"
+          # A commit that was already asked about keeps its result.
+          asked=$(gh api "repos/$REPO/commits/$COMMIT/status" \
+            --jq ".statuses[] | select(.context == \"$STATUS\") | .target_url // empty")
+          [ -n "$asked" ] || post pending "Add the run-evals label to ask Claude the questions"
 
   start:
     name: Start
@@ -71,7 +76,8 @@ jobs:
         run: |
           gh api "repos/$REPO/statuses/$COMMIT" --silent -f state=pending -f context="$STATUS" \
             -f description="Asking Claude the questions" -f target_url="$RUN"
-          gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/run-evals" --silent
+          # It is already off when this run is started again by hand.
+          gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/run-evals" --silent || true
 
   ask:
     name: Ask Claude
@@ -98,7 +104,7 @@ jobs:
           --health-retries 30
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -106,7 +112,7 @@ jobs:
       - name: Install pdftotext
         run: sudo apt-get update && sudo apt-get install --yes poppler-utils
 
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install the backend
         run: uv sync --locked
@@ -121,17 +127,19 @@ jobs:
       - name: Ask the 20 questions three times
         run: make questions LIVE=1
         env:
-          # No other step can read the key.
+          # Only this step is given the key, and the actions above are pinned to exact versions.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
       - name: Show the result
         if: ${{ !cancelled() }}
+        continue-on-error: true
         run: uv run python -m evals.questions summary >> "$GITHUB_STEP_SUMMARY"
         working-directory: backend
 
       # Everything in it is made up. It is there for `make judge-review` and `keep`.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
+        continue-on-error: true
         with:
           name: answers
           path: backend/.eval-results/questions/

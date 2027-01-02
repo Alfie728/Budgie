@@ -99,6 +99,18 @@ The questions were written by the same agent that built the chat, and one right 
 - **From `backend/`,** `uv run --env-file ../.env python -m evals.questions` also has `keep`, which makes a finished run the recording that is replayed on every push, and `compare`, which puts a later run beside an earlier one.
 - **A replay uses Claude's recorded replies with the real lookups.** It fails when a change means a recorded answer would no longer pass, such as a figure that has gone or a rule that now blocks it. A change that no recorded answer uses does not show here, and the lookups have tests of their own. New instructions for Claude do not fail it, because only a live run can test them (decision 173).
 
+### The live check on GitHub
+
+A pull request that changes the chat or its questions cannot merge until Claude passes all three trials on its latest commit (decisions 159 and 175). Others pass this check at once, for free.
+
+1. Add the `run-evals` label to the pull request. This is paid, about $1.50, and takes a few minutes. Only the repo owner's label, on a branch in this repo, starts it.
+2. The label comes off, and "Chat questions" turns green or red. Open it to see the scores and every answer that missed.
+3. After another push, add the label again.
+
+To set this up in your own copy, add an `ANTHROPIC_API_KEY` secret for GitHub Actions, ideally a key with a low spending cap, and create the `run-evals` label. Then protect `main` and require `checks` and `Chat questions`. Pull requests from forks never receive the key and stay blocked. To check one, read it first, then push its branch to your own repo.
+
+The answers are saved with the run, under "Artifacts". Unzip them into `backend/.eval-results/questions/` to use `make judge-review`.
+
 ## Categorisation evals
 
 With the test Postgres server running (`make db`), use `make replay` to check 40 synthetic development cases and the 20 chat questions offline. The same check runs in `make test` and CI. It needs no keys. For the categorisation cases it imports a fresh account for each batch and passes replies through the application's validation and saving path. Missing, stale, invalid and unused recordings fail locally. Replay never updates a recording or measures accuracy (decisions 77 and 121).

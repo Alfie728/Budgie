@@ -232,7 +232,7 @@ def summary(found: Report, rows: Sequence[Row]) -> str:
         "| | Golden | Other | Made-up figure | Claimed a change | Recommended |",
         "|---|---|---|---|---|---|",
         *(
-            f"| Round {t.trial} | {t.golden} | {t.coverage} | "
+            f"| Trial {t.trial} | {t.golden} | {t.coverage} | "
             + " | ".join(str(t.forbidden[name]) for name in FORBIDDEN)
             + " |"
             for t in found.trials
@@ -245,7 +245,7 @@ def summary(found: Report, rows: Sequence[Row]) -> str:
         f"the middle, {found.seconds_longest} s at the longest",
     ]
     if trials < TRIALS:
-        lines.append(f"- Only {TRIALS} rounds can pass, and this had {trials}.")
+        lines.append(f"- Only {TRIALS} trials can pass, and this had {trials}.")
     if not found.complete:
         lines.append("- **Not every question reached Claude,** so the run is incomplete.")
     questions = {case.id: case for case in CASES}
@@ -254,8 +254,12 @@ def summary(found: Report, rows: Sequence[Row]) -> str:
         if row.scores.passed and not unclear:
             continue
         case = questions[row.case_id]
-        why = [*row.scores.missed(), *(["the judge: not direct"] if unclear else [])]
+        why = []
+        if not row.scores.passed:
+            why.append(f"Missed: {', '.join(row.scores.missed())}.")
+        if row.opinion and unclear:
+            why.append(f"The judge, for information only: not direct. {row.opinion.reason}")
         quoted = "\n".join(f"> {line}" for line in row.ran.text.splitlines())
-        lines += ["", f"### {case.text} ({case.purpose}, round {row.trial})", ""]
-        lines += [f"Missed: {', '.join(why)}", "", quoted]
+        lines += ["", f"### {case.text} ({case.purpose}, trial {row.trial})", ""]
+        lines += [" ".join(why), "", quoted]
     return "\n".join(lines)

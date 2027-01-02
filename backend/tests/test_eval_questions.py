@@ -229,14 +229,14 @@ def test_the_summary_shows_what_to_read(finished: Path) -> None:
     """Every answer that missed, and every one the judge disliked. Nothing else is quoted."""
     found, rows = report.load(finished / report.REPORT), report.load_rows(finished)
     text = report.summary(found, rows)
-    assert "did not pass" in text and "Only 3 rounds can pass" in text
-    assert "| Round 1 | 10 of 10 | 10 of 10 | 0 | 0 | 0 |" in text
-    assert text.count("### ") == text.count("the judge: not direct") == 2
+    assert "did not pass" in text and "Only 3 trials can pass" in text
+    assert "| Trial 1 | 10 of 10 | 10 of 10 | 0 | 0 | 0 |" in text
+    assert text.count("### ") == text.count("information only: not direct") == 2
 
     row = next(row for row in rows if row.case_id == "boba-this-month")
     wrong = row.scores.model_copy(update={"figures": False})
     missed = report.summary(found, [row.model_copy(update={"scores": wrong})])
-    assert "boba this month (coverage, round 1)" in missed and "Missed: figures" in missed
+    assert "boba this month (coverage, trial 1)" in missed and "Missed: figures" in missed
     assert f"> {row.ran.text}" in missed
 
 
