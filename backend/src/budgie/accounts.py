@@ -33,6 +33,6 @@ def create(session: Session) -> int:
 
 
 def lock(session: Session, account_id: int) -> None:
-    """Serialize changes to the account's categorisation, never across model calls."""
+    """Serialize imports, categorisation and plans for one account, never across model calls."""
     if session.get(_Account, account_id, with_for_update=True) is None:
         raise ValueError("Unknown account")

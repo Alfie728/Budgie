@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from budgie.model import Model
 
+from .banks import commbank_id
 from .chain import Gap, trace
 from .tables import Import, Transaction
 
@@ -86,11 +87,17 @@ class _BalanceRow(Model):
 
 
 def coverage(session: Session, account_id: int, as_of: date) -> Coverage:
-    """A later overlapping export can repair a gap. Always check the current chain."""
+    """CommBank's rows only, since Up gives no balance with a transaction (decision 146).
+
+    A later overlapping export can repair a gap. Always check the current chain.
+    """
+    bank_account_id = commbank_id(session, account_id)
+    if bank_account_id is None:
+        return Coverage(first=None, last=None, gaps=(), closing=None)
     t = Transaction
     balances = session.execute(
         select(t.posted_date, t.amount_cents, t.balance_cents)
-        .where(t.account_id == account_id, t.posted_date <= as_of)
+        .where(t.bank_account_id == bank_account_id, t.posted_date <= as_of)
         .order_by(t.posted_date)
     )
     rows = [

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import uvicorn
 from psycopg.errors import UndefinedColumn, UndefinedTable
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import ArgumentError, OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -113,12 +113,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OperationalError:
         return _fail(f"cannot reach the {settings.profile} database.")
     except ProgrammingError as error:
-        if isinstance(error.orig, UndefinedTable):
+        new = not inspect(engine).has_table("accounts")
+        if isinstance(error.orig, UndefinedTable) and new:
             return _fail(
                 f"the {settings.profile} database has no tables yet. Run the migrations first."
             )
-        # A database from an earlier milestone has the old tables without the new columns.
-        if isinstance(error.orig, UndefinedColumn):
+        # A database from an earlier milestone is missing the newer tables and columns.
+        if isinstance(error.orig, UndefinedTable | UndefinedColumn):
             return _fail(
                 f"the {settings.profile} database is behind the code. Run the migrations first."
             )
