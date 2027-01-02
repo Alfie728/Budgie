@@ -1,4 +1,4 @@
-"""The ledger's two tables, as mapped classes private to `ledger`.
+"""The ledger's three tables, as mapped classes private to `ledger`.
 
 Other modules never see these. `import_file` converts what it needs into the
 Pydantic models of decision 75 before handing anything back (decision 89).
@@ -25,11 +25,35 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-import budgie.accounts  # noqa: F401  The accounts table, which both tables point at.
+import budgie.accounts  # noqa: F401  The accounts table, which all three point at.
 from budgie.db import Base
 
 # Which kind of bank file an import was.
 Source = Literal["csv", "statement"]
+Bank = Literal["commbank", "up"]
+
+
+class BankAccount(Base):
+    """One account at a bank. All of a person's bank accounts feed one budget (decision 146)."""
+
+    __tablename__ = "bank_accounts"
+    __table_args__ = (
+        CheckConstraint("bank IN ('commbank', 'up')", name="bank"),
+        # What the other tables point at, so that a row and its bank account share a holder.
+        UniqueConstraint("account_id", "id"),
+        # An export does not say which account it came from, so there can be only one.
+        Index(
+            "bank_accounts_one_commbank_idx",
+            "account_id",
+            unique=True,
+            postgresql_where=text("bank = 'commbank'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id"))
+    bank: Mapped[Bank] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Import(Base):
@@ -42,10 +66,16 @@ class Import(Base):
     __table_args__ = (
         CheckConstraint("source IN ('csv', 'statement')", name="source"),
         UniqueConstraint("account_id", "sha256"),
+        ForeignKeyConstraint(
+            ["account_id", "bank_account_id"],
+            ["bank_accounts.account_id", "bank_accounts.id"],
+            name="import_bank_account_fk",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id"))
+    bank_account_id: Mapped[int] = mapped_column(BigInteger)
     source: Mapped[Source] = mapped_column(Text)
     sha256: Mapped[str] = mapped_column(Text)
     first_date: Mapped[date | None] = mapped_column(Date)
@@ -65,6 +95,11 @@ class Import(Base):
 class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "bank_account_id"],
+            ["bank_accounts.account_id", "bank_accounts.id"],
+            name="transaction_bank_account_fk",
+        ),
         ForeignKeyConstraint(
             ["account_id", "merchant_id"],
             ["merchants.account_id", "merchants.id"],
@@ -88,6 +123,7 @@ class Transaction(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id"))
+    bank_account_id: Mapped[int] = mapped_column(BigInteger)
     posted_date: Mapped[date] = mapped_column(Date)
     purchase_date: Mapped[date | None] = mapped_column(Date)
     amount_cents: Mapped[int] = mapped_column(BigInteger)

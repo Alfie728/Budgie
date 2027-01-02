@@ -852,7 +852,7 @@ Checked against a real two-year NetBank export and its statement PDFs before the
 
 **Rules**
 
-1. **Transaction identity.** An Up row is known by Up's own id (decision 147). For CommBank: same account, same amount, same balance, dated within 3 days. One rule for both sources. A CSV row that finds a match is skipped. A statement row that finds a match enriches it. A file hash makes re-uploading the same export a no-op. The same statement again enriches the rows stored since (decision 78).
+1. **Transaction identity.** An Up row is known by Up's own id (decision 147). For CommBank: same bank account, same amount, same balance, dated within 3 days. One rule for both sources. A CSV row that finds a match is skipped. A statement row that finds a match enriches it. A file hash makes re-uploading the same export a no-op. The same statement again enriches the rows stored since (decision 78).
 2. **Every CommBank import verifies the balance chain** and reports any missing date range.
 3. **A statement is accepted only if at least 95% of its rows inside the CSV's date range match existing rows.** The account number is never stored.
 4. **Two dates.** `posted_date` always, `purchase_date` when known. Budget periods and reviews use `posted_date` only. Day-of-week evidence uses `purchase_date`, falling back to `posted_date`.
@@ -970,6 +970,7 @@ import_file(db, account_id, data) -> ImportResult
 - **`data` is the file's bytes.** The file type is recognised from the content, not the name: a PDF starts with `%PDF`, and a NetBank CSV starts with its exact header line.
 - **`db` is a SQLAlchemy `Session`** (decisions 76 and 82). `import_file` holds no engine or session of its own.
 - **The whole file lands or none of it does.** Everything runs in one database transaction. On a session with no transaction open, the file is committed when it lands. Inside the caller's transaction it is a savepoint, and the caller commits. `budgie import` commits after each file (decision 81).
+- **Two files at once are taken one after the other** (decision 176), so the second sees the rows the first stored.
 - **A statement imported a second time is judged afresh** (decision 78). It must still match 95% of its rows inside the stored dates. It then enriches only the rows no statement has enriched yet, and the result counts those as enriched. The file keeps its one `imports` record: the matched, unmatched and ignored counts become this run's, and the enriched count grows by this run's.
 - **`ImportResult` carries counts and gaps:** the source, whether this exact file was already imported, first and last date, rows in the file, rows new, rows matched, rows enriched, rows unmatched, rows ignored, Value Dates left out, and a list of gaps. The Value Date count is not stored on the import record: a statement is read afresh on every import.
 - **Four errors:** `UnrecognisedFile` (not a NetBank CSV or a statement PDF), `InvalidFile` (a row that cannot be read, with its line number), `StatementRejected` (with the reason), and `PdftotextMissing` (the `pdftotext` program is not installed, so no statement can be read). The first three are faults in the file. The fourth is a fault in the setup, and says how to fix it.
@@ -988,10 +989,11 @@ import_file(db, account_id, data) -> ImportResult
 
 #### Matching rule
 
-The identity rule (same account, same amount, same balance, dated within 3 days) is applied **one to one**:
+The identity rule (same bank account, same amount, same balance, dated within 3 days) is applied **one to one**:
 
 - A row in the file can claim at most one stored row, and a stored row can be claimed once.
 - Rows in the same file never match each other.
+- Only rows from CommBank are offered. Up rows are recognised by Up's id (decisions 147 and 176).
 - If several stored rows qualify, the nearest date wins.
 - If rows are alike in date, amount and balance, they pair up oldest with oldest (decision 74).
 
@@ -1001,7 +1003,7 @@ The alternative, a unique rule on amount and balance in the database, would wron
 
 #### Balance chain check
 
-Run after every import, over the whole account. It needs no stored order.
+Run after every import, over every CommBank row. It needs no stored order.
 
 - **A row is a step between two balances:** from the balance before it (balance minus amount) to the balance after it.
 - **A day is complete if its rows can be lined up** from yesterday's closing balance, using every row exactly once. Where they end is that day's closing balance.
@@ -1871,6 +1873,7 @@ Entries 125 to 140 come from the eval design session for ticket #14 on 2026-12-2
 173. **A recorded chat answer replays Claude's replies against the real lookups, and new instructions do not make it stale.** This narrows decision 121 for the `questions` dataset. A recording is tied to the text of its question. A change to a question fails the replay. So does a change to a lookup or a rule that stops a recorded answer from passing. Whether each lookup is right stays with its own tests. A change to the instructions is reported and passes. The recording is made from a run that was already paid for: for each question, the first answer that passed. *Alternatives:* tie it to the exact request, as categorisation does; record in a run of its own. *Why:* the request holds every lookup's result and the date, so any wording change would need a paid run before the next push. New instructions can only be tested live, and decision 159 already requires that before a merge.
 174. **Chat stays at low effort.** Under decision 156's rule, medium was needed only if low missed a golden question. On 1 January 2027 low passed all 20 questions in all three trials, with every forbidden count at zero, so medium was not run. *Alternatives:* run medium as well, for about $1.50 or more, to compare. *Why:* the owner's choice. Medium could not have changed the decision. With nothing missed, these questions cannot show whether medium is better, and harder ones come in Milestone 8.
 175. **The live check posts its own status, "Chat questions", and `main` requires it.** This fills in decision 159. The status belongs to one commit. It says "not needed" when the commit changes none of these against `main`: `agents/`, `llm.py`, `privacy.py`, the code in `evals/questions/`, and the locked library versions. Otherwise it waits for the owner's `run-evals` label. Starting a run takes the label off, so a later push needs it added again. A run passes only with every golden question right and every forbidden count at zero in all three trials. The judge is shown and never counts. `main` also requires the ordinary checks, for the owner too. A pull request from a fork gets no status, so it stays blocked until the owner pushes its branch to this repo. *Alternatives:* require the GitHub job itself; run on every push; guard every module a lookup reads. *Why:* GitHub counts a skipped job as a pass, so any other label would have let a pull request through. The free replay and the tests already cover the modules under the lookups.
+176. **Each person has one CommBank bank account, made by their first file, and files are taken one at a time.** This fills in decision 146. Everything stored before it moved to that bank account. The identity rule and the balance chain read only its rows. A file waits for any other file still being saved for the same person. *Alternatives:* make the bank account along with the person, which would leave an empty CommBank for someone who only uses Up; ask which CommBank account a file came from; refuse the second of two files. *Why:* an export does not name its account, so two could not be told apart. Two overlapping exports saved at the same moment would each miss the other's rows, and store the same purchase twice.
 
 ## Open questions
 

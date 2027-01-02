@@ -8,11 +8,13 @@ from typing import Any
 from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
+from budgie import accounts
+from budgie.ledger.banks import ensure_commbank
 from budgie.ledger.chain import Gap, Row, find_gaps
 from budgie.ledger.errors import StatementRejected
 from budgie.ledger.export import parse_csv
 from budgie.ledger.pdf_text import pdf_text
-from budgie.ledger.statement import parse_statement
+from budgie.ledger.statement import StatementRow, parse_statement
 from budgie.ledger.tables import Import, Source, Transaction
 from budgie.model import Model
 
@@ -58,25 +60,40 @@ def import_file(
     An export imported a second time changes nothing. A statement imported a
     second time enriches the rows stored since (decision 78).
 
+    Two files at once are taken one after the other, so that the second sees the
+    rows the first stored (decision 176).
+
     `received_on` is the day the file arrived, which becomes the as-of date
     (decision 145). Without it, the file is taken to be as old as its newest row.
     """
     sha256 = hashlib.sha256(data).hexdigest()
+    # Read before the lock is taken, since a PDF can be slow.
+    statement = parse_statement(pdf_text(data)) if data.startswith(b"%PDF") else None
     with db.begin_nested() if db.in_transaction() else db.begin():
-        stored = _stored_rows(db, account_id)
+        accounts.lock(db, account_id)
+        bank_account_id = ensure_commbank(db, account_id)
+        stored = _stored_rows(db, bank_account_id)
         earlier = _already_imported(db, account_id, sha256)
-        if data.startswith(b"%PDF"):
+        if statement is not None:
             return _import_statement(
-                db, account_id, sha256, data, stored, received_on, again=earlier is not None
+                db,
+                account_id,
+                bank_account_id,
+                sha256,
+                statement,
+                stored,
+                received_on,
+                again=earlier is not None,
             )
         if earlier is not None:
             return earlier.model_copy(update={"gaps": find_gaps(stored)})
-        return _import_export(db, account_id, sha256, data, stored, received_on)
+        return _import_export(db, account_id, bank_account_id, sha256, data, stored, received_on)
 
 
 def _import_export(
     db: Session,
     account_id: int,
+    bank_account_id: int,
     sha256: str,
     data: bytes,
     stored: list[_Stored],
@@ -102,13 +119,14 @@ def _import_export(
         value_dates_ignored=0,
         gaps=find_gaps([*stored, *new_rows]),
     )
-    import_id = _record_import(db, account_id, sha256, result, received_on)
+    import_id = _record_import(db, account_id, bank_account_id, sha256, result, received_on)
     if new_rows:
         db.execute(
             insert(Transaction),
             [
                 {
                     "account_id": account_id,
+                    "bank_account_id": bank_account_id,
                     "posted_date": row.posted_date,
                     "amount_cents": row.amount_cents,
                     "balance_cents": row.balance_cents,
@@ -124,8 +142,9 @@ def _import_export(
 def _import_statement(
     db: Session,
     account_id: int,
+    bank_account_id: int,
     sha256: str,
-    data: bytes,
+    rows: list[StatementRow],
     stored: list[_Stored],
     received_on: date | None,
     *,
@@ -136,7 +155,6 @@ def _import_statement(
     `again` says this exact file was imported before. It is judged afresh and
     then enriches only the rows no statement has enriched yet.
     """
-    rows = parse_statement(pdf_text(data))
     # Only rows dated inside the stored range can be judged. The rest are ignored.
     stored_dates = [row.posted_date for row in stored]
     first, last = min(stored_dates, default=None), max(stored_dates, default=None)
@@ -175,7 +193,7 @@ def _import_statement(
     if again:
         import_id = _record_statement_again(db, account_id, sha256, result)
     else:
-        import_id = _record_import(db, account_id, sha256, result, received_on)
+        import_id = _record_import(db, account_id, bank_account_id, sha256, result, received_on)
     if enriched:
         db.execute(
             update(Transaction),
@@ -192,8 +210,8 @@ def _import_statement(
     return result
 
 
-def _stored_rows(db: Session, account_id: int) -> list[_Stored]:
-    """Every row stored for the account, in one query. Matching and the chain run on these."""
+def _stored_rows(db: Session, bank_account_id: int) -> list[_Stored]:
+    """Every row stored for CommBank, in one query. Matching and the chain run on these."""
     rows = db.execute(
         select(
             Transaction.id,
@@ -202,7 +220,7 @@ def _stored_rows(db: Session, account_id: int) -> list[_Stored]:
             Transaction.balance_cents,
             Transaction.created_by_import,
             Transaction.enriched_by_import.is_not(None),
-        ).where(Transaction.account_id == account_id)
+        ).where(Transaction.bank_account_id == bank_account_id)
     ).all()
     return [
         _Stored(
@@ -290,10 +308,16 @@ def _find_import(db: Session, account_id: int, sha256: str) -> Import | None:
 
 
 def _record_import(
-    db: Session, account_id: int, sha256: str, result: ImportResult, received_on: date | None
+    db: Session,
+    account_id: int,
+    bank_account_id: int,
+    sha256: str,
+    result: ImportResult,
+    received_on: date | None,
 ) -> int:
     record = Import(
         account_id=account_id,
+        bank_account_id=bank_account_id,
         source=result.source,
         sha256=sha256,
         first_date=result.first_date,

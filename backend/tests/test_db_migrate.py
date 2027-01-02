@@ -1,10 +1,16 @@
+from collections.abc import Iterator
 from datetime import date
+from typing import Any, LiteralString
 
 import psycopg
+import pytest
 from alembic import command
 from alembic.config import Config
+from psycopg.types.json import Jsonb
+from sqlalchemy.orm import Session
 
-from budgie import db
+from budgie import accounts, config, db, ledger, money, recurring, synth, testing
+from budgie.synth import demo
 
 
 def _migrate(url: str) -> list[str]:
@@ -42,14 +48,16 @@ def test_running_the_migrations_twice_changes_nothing_the_second_time(
         "0005_confidence",
         "0006_threads",
         "0007_chat",
+        "0008_bank_accounts",
     ]
     assert second == []
     with psycopg.connect(empty_database_url) as conn:
-        assert _migration_record(conn) == record == [("0007_chat",)]
+        assert _migration_record(conn) == record == [("0008_bank_accounts",)]
         assert _tables(conn) == tables
     assert tables == {
         "alembic_version",
         "accounts",
+        "bank_accounts",
         "imports",
         "transactions",
         "categories",
@@ -92,13 +100,15 @@ def _indexes(conn: psycopg.Connection, table: str) -> list[tuple[list[str], bool
     return [(columns, unique) for columns, unique in rows]
 
 
-def test_migrations_create_the_three_ledger_tables_with_their_columns(
+def test_migrations_create_the_ledger_tables_with_their_columns(
     reader: psycopg.Connection,
 ) -> None:
+    assert _columns(reader, "bank_accounts") == {"id", "account_id", "bank", "created_at"}
     assert _columns(reader, "accounts") == {"id", "name", "created_at"}
     assert _columns(reader, "imports") == {
         "id",
         "account_id",
+        "bank_account_id",
         "source",
         "sha256",
         "first_date",
@@ -116,6 +126,7 @@ def test_migrations_create_the_three_ledger_tables_with_their_columns(
     assert _columns(reader, "transactions") == {
         "id",
         "account_id",
+        "bank_account_id",
         "posted_date",
         "purchase_date",
         "amount_cents",
@@ -267,6 +278,7 @@ def test_categorisation_upgrade_keeps_history_and_seeds_old_and_new_accounts(
         "0005_confidence",
         "0006_threads",
         "0007_chat",
+        "0008_bank_accounts",
     ]
     assert _migrate(empty_database_url) == []
     engine = db.engine(empty_database_url)
@@ -334,6 +346,7 @@ def test_plan_upgrade_preserves_confirmed_amounts_and_limits_old_payer_correctio
         "0005_confidence",
         "0006_threads",
         "0007_chat",
+        "0008_bank_accounts",
     ]
     with Session(engine) as session:
         approved = money.plan(session, account, date(2026, 1, 6))
@@ -367,7 +380,12 @@ def test_confidence_upgrade_preserves_review_and_missing_scores(empty_database_u
                        (1, 'lake', 'Lake', 'high', NULL),
                        (1, 'park', 'Park', NULL, 'unresolved')
             """)
-        assert db.migrate(engine) == ["0005_confidence", "0006_threads", "0007_chat"]
+        assert db.migrate(engine) == [
+            "0005_confidence",
+            "0006_threads",
+            "0007_chat",
+            "0008_bank_accounts",
+        ]
         with engine.connect() as connection:
             assert connection.exec_driver_sql(
                 "SELECT confidence, review FROM merchants ORDER BY key"
@@ -390,12 +408,112 @@ def test_files_already_imported_arrived_on_the_day_they_were_stored(
                     rows_matched, rows_enriched, rows_unmatched, rows_ignored, created_at)
                 VALUES (1, 'csv', 'a', 1, 1, 0, 0, 0, 0, '2026-03-01 20:00+00')
             """)
-        assert db.migrate(engine) == ["0006_threads", "0007_chat"]
+        assert db.migrate(engine) == ["0006_threads", "0007_chat", "0008_bank_accounts"]
         with engine.connect() as connection:
             received = connection.exec_driver_sql("SELECT received_on FROM imports").scalar_one()
         assert received == date(2026, 3, 2)
     finally:
         engine.dispose()
+
+
+# A Milestone 2 database, in an order that never points at a row not yet there.
+_MILESTONE_2 = (
+    "accounts",
+    "categories",
+    "merchant_types",
+    "merchants",
+    "merchant_aliases",
+    "imports",
+    "transactions",
+    "recurring",
+    "cycle_settings",
+    "cycles",
+    "savings_goals",
+    "budget_lines",
+    "budget_payers",
+    "budget_amounts",
+    "category_mappings",
+)
+
+
+def _rows(conn: psycopg.Connection, table: LiteralString) -> list[dict[str, Any]]:
+    return [row for (row,) in conn.execute(f"SELECT to_jsonb(t) FROM {table} t ORDER BY t")]
+
+
+def _copy_to_milestone_2(source: str, target: str) -> None:
+    """The same person in the tables as Milestone 2 left them."""
+    engine = db.engine(target)
+    with engine.begin() as connection:
+        command.upgrade(db._alembic_config(connection), "0005_confidence")
+    engine.dispose()
+    with psycopg.connect(source) as old, psycopg.connect(target) as new:
+        for table in _MILESTONE_2:
+            known = _columns(new, table)
+            rows = [{k: v for k, v in row.items() if k in known} for row in _rows(old, table)]
+            new.execute(
+                f"INSERT INTO {table} OVERRIDING SYSTEM VALUE"
+                f" SELECT * FROM jsonb_populate_recordset(NULL::{table}, %s)",
+                (Jsonb(rows),),
+            )
+            if "id" in known:
+                new.execute(
+                    f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), max(id)) FROM {table}"
+                )
+
+
+@pytest.fixture
+def own_database_url(server_url: str, template_name: str) -> Iterator[str]:
+    """A migrated database that no other test adds a person to."""
+    with testing.temporary_database(server_url, template=template_name) as url:
+        yield url
+
+
+def _figures(session: Session, account: int, as_of: date) -> list[object]:
+    return [
+        ledger.movements(session, account),
+        ledger.coverage(session, account, as_of),
+        recurring.detect(session, account, as_of),
+        money.plan(session, account, as_of),
+        money.overview(session, account, as_of),
+    ]
+
+
+def test_a_milestone_2_database_moves_to_one_commbank_account_with_every_figure_unchanged(
+    own_database_url: str, empty_database_url: str
+) -> None:
+    day = date(2026, 11, 25)
+    settings = config.load({})
+    before, after = db.engine(own_database_url), db.engine(empty_database_url)
+    with Session(before) as session:
+        account = accounts.the_account(session)
+        session.commit()
+        demo.load(session, account, "monthly", day, settings)
+        session.commit()
+    _copy_to_milestone_2(own_database_url, empty_database_url)
+
+    assert db.migrate(after) == ["0006_threads", "0007_chat", "0008_bank_accounts"]
+
+    with psycopg.connect(empty_database_url) as conn:
+        ((bank_account, holder, bank),) = conn.execute(
+            "SELECT id, account_id, bank FROM bank_accounts"
+        )
+        assert (holder, bank) == (account, "commbank")
+        for table in ("imports", "transactions"):
+            assert {row["bank_account_id"] for row in _rows(conn, table)} == {bank_account}
+    later = synth.generate(1, synth.LAST_DAY, profile="synthetic", persona="monthly")
+    with Session(before) as left, Session(after) as moved:
+        figures = _figures(left, account, day)
+        overview = figures[-1]
+        assert isinstance(overview, money.Overview) and overview.safe_to_spend
+        assert _figures(moved, account, day) == figures
+        left.commit()
+        moved.commit()
+        # The next export lands on the moved rows as it would have before.
+        result = ledger.import_file(moved, account, later.export)
+        assert result.rows_new and result.rows_matched and not result.gaps
+        assert ledger.import_file(left, account, later.export) == result
+    before.dispose()
+    after.dispose()
 
 
 def test_the_chat_memory_has_its_own_schema(empty_database_url: str) -> None:

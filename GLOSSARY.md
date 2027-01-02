@@ -16,7 +16,7 @@ Budgie's vocabulary. Use these words, with these meanings, in specs, tickets and
 | Enrich | To fill a stored transaction's purchase date and raw description from a statement. |
 | Posted date | The day a transaction counts in budgets and reviews. For CommBank, the day the bank recorded it. For Up, the day it was made. |
 | Purchase date | The day the purchase was made, when a statement gives it. Day-of-week evidence uses it. |
-| Identity rule | Two CommBank rows are the same transaction if they share account, amount and balance and are dated within 3 days. Applied one to one. |
+| Identity rule | Two CommBank rows are the same transaction if they share amount and balance and are dated within 3 days. Applied one to one. |
 | Balance chain | Each CommBank transaction starts from the balance the one before it left. |
 | Gap | A break in the balance chain, reported as the two dates that rows are missing between. |
 | Merchant | The brand, not the branch. A transfer payee is a merchant too. |
